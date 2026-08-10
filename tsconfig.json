@@ -1,0 +1,39 @@
+{
+  "compilerOptions": {
+    // Carpeta donde escribiremos el código TypeScript.
+    "rootDir": "./src",
+
+    // Carpeta donde TypeScript generará el JavaScript compilado.
+    "outDir": "./dist",
+
+    // Sistema de módulos compatible con Node.js moderno.
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+
+    // Versión moderna de JavaScript que generará TypeScript.
+    "target": "ES2023",
+
+    // Activa comprobaciones estrictas de tipos.
+    // Nos ayudará a detectar errores antes de ejecutar el servidor.
+    "strict": true,
+
+    // Genera mapas que permiten relacionar errores del JavaScript
+    // compilado con las líneas originales de TypeScript.
+    "sourceMap": true,
+
+    // Facilita la interoperabilidad con algunas librerías de Node.
+    "esModuleInterop": true,
+
+    // Evita problemas por diferencias de mayúsculas/minúsculas
+    // en los nombres de archivos.
+    "forceConsistentCasingInFileNames": true,
+
+    // Evita comprobar internamente todos los tipos de librerías externas.
+    "skipLibCheck": true
+  },
+
+  // Solo compilaremos los archivos TypeScript dentro de src/.
+  "include": [
+    "src/**/*.ts"
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "name": "capsulearena-server",
+  "version": "1.0.0",
+  "description": "Backend de CapsuleArena desarrollado para el TFG",
+  "main": "dist/index.js",
+  "scripts": {},
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sadar2/CapsuleArena-Server.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/sadar2/CapsuleArena-Server/issues"
+  },
+  "homepage": "https://github.com/sadar2/CapsuleArena-Server#readme",
+  "private": true,
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.2.0",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "express": "^5.2.1"
+  }
+}
