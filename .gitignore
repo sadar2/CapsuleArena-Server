@@ -1,0 +1,26 @@
+# ------------------------------------------------------------
+# CapsuleArena Server - archivos que NO deben versionarse
+# ------------------------------------------------------------
+
+# Dependencias instaladas por npm.
+node_modules/
+
+# Variables de entorno reales.
+# Puede contener contraseñas y otros secretos.
+.env
+
+# Logs generados durante desarrollo.
+*.log
+npm-debug.log*
+
+# Código TypeScript compilado.
+dist/
+
+# Posibles bases de datos locales de desarrollo.
+*.db
+*.db-journal
+
+# Archivos específicos de sistema operativo o IDE.
+.DS_Store
+.vscode/
+.idea/
