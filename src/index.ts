@@ -121,6 +121,6 @@ app.get("/health", (_request, response) => {
 app.listen(port, host, () => {
 
     console.log(
-        `CapsuleArena Server is on fire y escuchando en http://${host}:${port}`
+        `[DEV] CapsuleArena Server is on fire y escuchando en http://${host}:${port}`
     );
 });
