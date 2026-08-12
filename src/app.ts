@@ -8,6 +8,8 @@ import express from "express";
 // Importamos las rutas relacionadas con el estado del servidor.
 import { healthRouter } from "./routes/health.routes.js";
 
+// Importamos las rutas relacionadas con autenticación.
+import { authRouter } from "./routes/auth.routes.js";
 
 // ------------------------------------------------------------
 // APLICACIÓN EXPRESS
@@ -34,3 +36,10 @@ app.use(express.json());
 //
 // GET /health
 app.use(healthRouter);
+
+// Registramos las rutas de autenticación.
+//
+// Actualmente contiene:
+//
+// POST /auth/register
+app.use(authRouter);
