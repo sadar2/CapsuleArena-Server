@@ -8,6 +8,7 @@ import {
 import {
     InvalidCredentialsError,
     loginUser,
+    logoutSession,
     RegisterConflictError,
     registerUser
 } from "../services/auth.service.js";
@@ -228,6 +229,126 @@ export async function loginController(
 
         console.error(
             "Unexpected error logging in user:",
+            error
+        );
+
+        response.status(500).json({
+            error: "INTERNAL_SERVER_ERROR"
+        });
+    }
+}
+// ------------------------------------------------------------
+// ME CONTROLLER
+// ------------------------------------------------------------
+//
+// Gestiona:
+//
+// GET /me
+//
+// Esta ruta estará protegida por requireAuth.
+//
+// Por tanto, cuando este controller se ejecuta,
+// el middleware ya ha comprobado:
+//
+// - que existe token;
+// - que el token tiene formato válido;
+// - que existe la Session;
+// - que no está revocada;
+// - que no está expirada.
+//
+// requireAuth también ha guardado el usuario en:
+//
+// response.locals.auth.user
+//
+export async function meController(
+    _request: Request,
+    response: Response
+): Promise<void> {
+
+    // --------------------------------------------------------
+    // USUARIO AUTENTICADO
+    // --------------------------------------------------------
+    //
+    // response.locals sirve para compartir información entre
+    // middleware y controllers durante ESTA petición.
+    //
+    const user = response.locals.auth.user;
+
+
+    // --------------------------------------------------------
+    // RESPUESTA
+    // --------------------------------------------------------
+
+    response.status(200).json({
+        user
+    });
+}
+
+// ------------------------------------------------------------
+// LOGOUT CONTROLLER
+// ------------------------------------------------------------
+//
+// Gestiona:
+//
+// POST /auth/logout
+//
+// Esta ruta estará protegida por requireAuth.
+//
+// Cuando llegamos aquí, el middleware ya ha comprobado
+// que el token corresponde a una Session válida.
+//
+// requireAuth ha dejado el identificador de esa sesión en:
+//
+// response.locals.auth.sessionId
+//
+export async function logoutController(
+    _request: Request,
+    response: Response
+): Promise<void> {
+
+    // --------------------------------------------------------
+    // 1. OBTENER SESSION ACTUAL
+    // --------------------------------------------------------
+
+    const sessionId =
+        response.locals.auth.sessionId;
+
+
+    // --------------------------------------------------------
+    // 2. REVOCAR SESSION
+    // --------------------------------------------------------
+
+    try {
+
+        await logoutSession(
+            sessionId
+        );
+
+
+        // ----------------------------------------------------
+        // 3. LOGOUT CORRECTO
+        // ----------------------------------------------------
+        //
+        // La cuenta User sigue existiendo.
+        //
+        // Solamente hemos marcado esta Session concreta
+        // como revocada.
+        //
+
+        response.status(200).json({
+            status: "ok"
+        });
+
+        return;
+    }
+    catch (error) {
+
+        // ----------------------------------------------------
+        // 4. ERROR INESPERADO
+        // ----------------------------------------------------
+
+        console.error(
+            "Unexpected error logging out session:",
             error
         );
 

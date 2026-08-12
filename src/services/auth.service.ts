@@ -398,3 +398,47 @@ export async function loginUser(input: LoginInput) {
         expiresAt: session.expiresAt
     };
 }
+
+
+// ------------------------------------------------------------
+// LOGOUT SESSION
+// ------------------------------------------------------------
+//
+// Revoca una sesión que actualmente es válida.
+//
+// No eliminamos físicamente la fila de PostgreSQL.
+//
+// En su lugar establecemos:
+//
+// revoked_at = fecha/hora actual
+//
+// De esta forma:
+// - el token deja de ser válido;
+// - conservamos el historial de la sesión.
+//
+export async function logoutSession(
+    sessionId: string
+): Promise<void> {
+
+    // --------------------------------------------------------
+    // REVOCAR SESSION
+    // --------------------------------------------------------
+    //
+    // requireAuth ya ha comprobado previamente que:
+    //
+    // - la sesión existe;
+    // - no está revocada;
+    // - no está expirada.
+    //
+    // Por tanto aquí solo necesitamos actualizar revokedAt.
+    //
+
+    await prisma.session.update({
+        where: {
+            id: sessionId
+        },
+        data: {
+            revokedAt: new Date()
+        }
+    });
+}

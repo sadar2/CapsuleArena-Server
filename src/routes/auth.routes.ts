@@ -2,9 +2,12 @@ import { Router } from "express";
 
 import {
     loginController,
+    logoutController,
+    meController,
     registerController
 } from "../controllers/auth.controller.js";
 
+import { requireAuth } from "../middleware/auth.middleware.js";
 
 // ------------------------------------------------------------
 // AUTH ROUTER
@@ -45,4 +48,45 @@ authRouter.post(
 authRouter.post(
     "/auth/login",
     loginController
+);
+
+// ------------------------------------------------------------
+// ME
+// ------------------------------------------------------------
+//
+// GET /me
+//
+// requireAuth se ejecuta ANTES que meController.
+//
+// Si la autenticación falla:
+// requireAuth devuelve 401 y meController no se ejecuta.
+//
+// Si la autenticación es correcta:
+// requireAuth llama a next() y Express continúa.
+//
+authRouter.get(
+    "/me",
+    requireAuth,
+    meController
+);
+
+// ------------------------------------------------------------
+// LOGOUT
+// ------------------------------------------------------------
+//
+// POST /auth/logout
+//
+// Igual que GET /me, esta ruta necesita autenticación.
+//
+// requireAuth:
+// 1. valida el token;
+// 2. localiza la Session;
+// 3. coloca sessionId en response.locals.auth;
+//
+// después se ejecuta logoutController.
+//
+authRouter.post(
+    "/auth/logout",
+    requireAuth,
+    logoutController
 );
