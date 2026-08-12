@@ -11,3 +11,39 @@ generator client {
 datasource db {
   provider = "postgresql"
 }
+
+// ------------------------------------------------------------
+// USER
+// ------------------------------------------------------------
+//
+// Representa una cuenta registrada en CapsuleArena.
+model User {
+  // Identificador interno único de la cuenta.
+  //
+  // Prisma lo maneja como String, pero PostgreSQL lo almacenará
+  // utilizando su tipo nativo UUID.
+  id String @id @default(uuid()) @db.Uuid
+
+  // Email utilizado para iniciar sesión.
+  //
+  // @unique impide que existan dos usuarios con el mismo email.
+  email String @unique
+
+  // Nunca almacenaremos la contraseña original.
+  //
+  // Aquí se guardará únicamente el hash generado posteriormente
+  // con bcrypt.
+  passwordHash String @map("password_hash")
+
+  // Nombre público del jugador dentro de CapsuleArena.
+  displayName String @unique @map("display_name")
+
+  // Fecha de creación de la cuenta.
+  createdAt DateTime @default(now()) @map("created_at")
+
+  // Prisma actualizará este campo cuando el registro se modifique.
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // La tabla física en PostgreSQL se llamará "users".
+  @@map("users")
+}
