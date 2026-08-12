@@ -44,6 +44,68 @@ model User {
   // Prisma actualizará este campo cuando el registro se modifique.
   updatedAt DateTime @updatedAt @map("updated_at")
 
+  // Sesiones de autenticación que pertenecen a este usuario.
+  //
+  // Un usuario puede tener varias sesiones históricas:
+  // activas, expiradas o revocadas.
+  sessions Session[]
+
   // La tabla física en PostgreSQL se llamará "users".
   @@map("users")
+}
+
+// ------------------------------------------------------------
+// SESSION
+// ------------------------------------------------------------
+//
+// Representa una sesión de autenticación creada después
+// de que un usuario realiza correctamente el login.
+model Session {
+  // Identificador interno único de la sesión.
+  id String @id @default(uuid()) @db.Uuid
+
+  // Usuario propietario de esta sesión.
+  //
+  // Esta columna será una clave foránea hacia users.id.
+  userId String @map("user_id") @db.Uuid
+
+  // Hash del token de sesión.
+  //
+  // El servidor entregará al cliente el token real,
+  // pero en PostgreSQL almacenaremos solamente su hash.
+  //
+  // @unique evita que dos sesiones puedan tener
+  // accidentalmente el mismo tokenHash.
+  tokenHash String @unique @map("token_hash")
+
+  // Momento en el que se creó la sesión.
+  createdAt DateTime @default(now()) @map("created_at")
+
+  // Momento a partir del cual esta sesión deja de ser válida.
+  expiresAt DateTime @map("expires_at")
+
+  // Última actividad conocida de esta sesión.
+  //
+  // El ? significa que puede ser NULL.
+  lastSeenAt DateTime? @map("last_seen_at")
+
+  // Momento en el que la sesión fue anulada explícitamente.
+  //
+  // NULL significará que no ha sido revocada.
+  revokedAt DateTime? @map("revoked_at")
+
+  // Relación Prisma con User.
+  //
+  // fields: columna local que actúa como clave foránea.
+  // references: columna de User a la que apunta.
+  //
+  // Si algún día se elimina una cuenta, sus sesiones
+  // asociadas también se eliminan.
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Índice para localizar rápidamente todas las sesiones
+  // asociadas a un usuario.
+  @@index([userId])
+  // Nombre físico de la tabla PostgreSQL.
+  @@map("sessions")
 }
