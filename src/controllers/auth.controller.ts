@@ -1,7 +1,13 @@
 import type { Request, Response } from "express";
 
-import { registerSchema } from "../schemas/auth.schemas.js";
 import {
+    loginSchema,
+    registerSchema
+} from "../schemas/auth.schemas.js";
+
+import {
+    InvalidCredentialsError,
+    loginUser,
     RegisterConflictError,
     registerUser
 } from "../services/auth.service.js";
@@ -11,20 +17,16 @@ import {
 // REGISTER CONTROLLER
 // ------------------------------------------------------------
 //
-// Este controller gestionará:
+// Gestiona:
 //
 // POST /auth/register
 //
-// Su responsabilidad es trabajar con HTTP:
+// Responsabilidades:
 //
 // 1. Leer request.body.
-// 2. Validarlo.
-// 3. Llamar al servicio.
-// 4. Convertir el resultado en una respuesta HTTP.
-//
-// NO contiene SQL.
-// NO utiliza Prisma directamente.
-// NO genera hashes directamente.
+// 2. Validar los datos con Zod.
+// 3. Llamar a registerUser().
+// 4. Traducir el resultado a HTTP.
 //
 export async function registerController(
     request: Request,
@@ -32,19 +34,9 @@ export async function registerController(
 ): Promise<void> {
 
     // --------------------------------------------------------
-    // 1. VALIDAR EL BODY
+    // 1. VALIDAR BODY
     // --------------------------------------------------------
-    //
-    // request.body contiene el JSON enviado por el cliente.
-    //
-    // Ejemplo:
-    //
-    // {
-    //     "email": "player@example.com",
-    //     "password": "Capsule123!",
-    //     "displayName": "PlayerOne"
-    // }
-    //
+
     const validationResult = registerSchema.safeParse(
         request.body
     );
@@ -56,8 +48,6 @@ export async function registerController(
 
     if (!validationResult.success) {
 
-        // Transformamos los errores internos de Zod en una
-        // respuesta sencilla que luego podrá entender Unity.
         const errors = validationResult.error.issues.map(
             (issue) => ({
                 field: issue.path.join("."),
@@ -75,17 +65,11 @@ export async function registerController(
 
 
     // --------------------------------------------------------
-    // 3. REGISTRO
+    // 3. REGISTRAR USUARIO
     // --------------------------------------------------------
 
     try {
 
-        // validationResult.data ya contiene los datos:
-        //
-        // - validados;
-        // - email normalizado;
-        // - displayName con trim aplicado.
-        //
         const user = await registerUser(
             validationResult.data
         );
@@ -95,8 +79,10 @@ export async function registerController(
         // 4. REGISTRO CORRECTO
         // ----------------------------------------------------
         //
-        // HTTP 201 = recurso creado correctamente.
+        // 201 Created:
+        // se ha creado un nuevo recurso.
         //
+
         response.status(201).json({
             user
         });
@@ -108,15 +94,7 @@ export async function registerController(
         // ----------------------------------------------------
         // 5. CONFLICTOS
         // ----------------------------------------------------
-        //
-        // El servicio ya sabe distinguir:
-        //
-        // EMAIL_ALREADY_EXISTS
-        // DISPLAY_NAME_ALREADY_EXISTS
-        //
-        // HTTP 409 representa un conflicto con el estado
-        // actual del recurso.
-        //
+
         if (error instanceof RegisterConflictError) {
 
             response.status(409).json({
@@ -130,13 +108,126 @@ export async function registerController(
         // ----------------------------------------------------
         // 6. ERROR INESPERADO
         // ----------------------------------------------------
-        //
-        // No enviamos detalles internos al cliente.
-        // Sí los mostramos en el terminal del servidor para
-        // poder diagnosticar el problema.
-        //
+
         console.error(
             "Unexpected error registering user:",
+            error
+        );
+
+        response.status(500).json({
+            error: "INTERNAL_SERVER_ERROR"
+        });
+    }
+}
+
+
+// ------------------------------------------------------------
+// LOGIN CONTROLLER
+// ------------------------------------------------------------
+//
+// Gestiona:
+//
+// POST /auth/login
+//
+// Responsabilidades:
+//
+// 1. Leer request.body.
+// 2. Validarlo con loginSchema.
+// 3. Llamar a loginUser().
+// 4. Devolver usuario + token + expiración.
+//
+export async function loginController(
+    request: Request,
+    response: Response
+): Promise<void> {
+
+    // --------------------------------------------------------
+    // 1. VALIDAR BODY
+    // --------------------------------------------------------
+
+    const validationResult = loginSchema.safeParse(
+        request.body
+    );
+
+
+    // --------------------------------------------------------
+    // 2. DATOS INVÁLIDOS
+    // --------------------------------------------------------
+
+    if (!validationResult.success) {
+
+        const errors = validationResult.error.issues.map(
+            (issue) => ({
+                field: issue.path.join("."),
+                message: issue.message
+            })
+        );
+
+        response.status(400).json({
+            error: "VALIDATION_ERROR",
+            details: errors
+        });
+
+        return;
+    }
+
+
+    // --------------------------------------------------------
+    // 3. LOGIN
+    // --------------------------------------------------------
+
+    try {
+
+        const loginResult = await loginUser(
+            validationResult.data
+        );
+
+
+        // ----------------------------------------------------
+        // 4. LOGIN CORRECTO
+        // ----------------------------------------------------
+        //
+        // 200 OK:
+        // las credenciales son correctas y la sesión
+        // ha sido creada.
+        //
+
+        response.status(200).json(
+            loginResult
+        );
+
+        return;
+    }
+    catch (error) {
+
+        // ----------------------------------------------------
+        // 5. CREDENCIALES INCORRECTAS
+        // ----------------------------------------------------
+        //
+        // Tanto:
+        //
+        // - usuario inexistente
+        // - contraseña incorrecta
+        //
+        // devuelven exactamente la misma respuesta.
+        //
+
+        if (error instanceof InvalidCredentialsError) {
+
+            response.status(401).json({
+                error: "INVALID_CREDENTIALS"
+            });
+
+            return;
+        }
+
+
+        // ----------------------------------------------------
+        // 6. ERROR INESPERADO
+        // ----------------------------------------------------
+
+        console.error(
+            "Unexpected error logging in user:",
             error
         );
 

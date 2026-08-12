@@ -1,17 +1,24 @@
 import { Router } from "express";
 
-import { registerController } from "../controllers/auth.controller.js";
+import {
+    loginController,
+    registerController
+} from "../controllers/auth.controller.js";
 
 
 // ------------------------------------------------------------
 // AUTH ROUTER
 // ------------------------------------------------------------
 //
-// Agrupa las rutas relacionadas con autenticación.
+// Agrupa todas las rutas relacionadas con autenticación.
 //
-// Más adelante aquí tendremos también:
+// Actualmente:
 //
+// POST /auth/register
 // POST /auth/login
+//
+// Más adelante:
+//
 // POST /auth/logout
 //
 export const authRouter = Router();
@@ -23,10 +30,19 @@ export const authRouter = Router();
 //
 // POST /auth/register
 //
-// La ruta NO contiene la lógica del registro.
-// Simplemente indica qué controller debe ejecutarse.
-//
 authRouter.post(
     "/auth/register",
     registerController
+);
+
+
+// ------------------------------------------------------------
+// LOGIN
+// ------------------------------------------------------------
+//
+// POST /auth/login
+//
+authRouter.post(
+    "/auth/login",
+    loginController
 );

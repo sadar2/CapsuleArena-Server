@@ -77,3 +77,50 @@ export const registerSchema = z.object({
 // }
 //
 export type RegisterInput = z.infer<typeof registerSchema>;
+
+// ------------------------------------------------------------
+// LOGIN
+// ------------------------------------------------------------
+//
+// Define los datos necesarios para iniciar sesión.
+//
+// A diferencia del registro, aquí no necesitamos displayName.
+// El usuario se identifica mediante:
+//
+// email + password
+//
+export const loginSchema = z.object({
+
+    // Normalizamos el email exactamente igual que durante
+    // el registro para evitar diferencias por mayúsculas
+    // o espacios accidentales.
+    email: z
+        .string()
+        .trim()
+        .toLowerCase()
+        .pipe(z.email()),
+
+    // Contraseña enviada para comprobarla posteriormente
+    // mediante bcrypt.compare().
+    //
+    // Nunca consultaremos PostgreSQL buscando directamente
+    // esta contraseña.
+    password: z
+        .string()
+        .min(8, {
+            error: "Password must contain at least 8 characters."
+        })
+        .refine(
+            (password) => Buffer.byteLength(password, "utf8") <= 72,
+            {
+                error: "Password must not exceed 72 bytes."
+            }
+        )
+});
+
+
+// Tipo TypeScript deducido automáticamente a partir
+// del esquema anterior.
+//
+// Conceptualmente sería nuestro LoginRequest de C#.
+export type LoginInput = z.infer<typeof loginSchema>;

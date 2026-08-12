@@ -1,7 +1,16 @@
+import {
+    createHash,
+    randomBytes
+} from "node:crypto";
+
 import bcrypt from "bcrypt";
 
 import { prisma } from "../lib/prisma.js";
-import type { RegisterInput } from "../schemas/auth.schemas.js";
+
+import type {
+    LoginInput,
+    RegisterInput
+} from "../schemas/auth.schemas.js";
 
 
 // ------------------------------------------------------------
@@ -14,24 +23,45 @@ import type { RegisterInput } from "../schemas/auth.schemas.js";
 // - más costoso resulta generar el hash;
 // - más costoso resulta probar contraseñas por fuerza bruta.
 //
-// Para empezar utilizaremos 10, que además coincide con el
-// valor habitual utilizado en los ejemplos de bcrypt.
+// Para esta fase utilizaremos 10 rondas.
 //
 const BCRYPT_ROUNDS = 10;
+
+
+// ------------------------------------------------------------
+// CONFIGURACIÓN DE SESIONES
+// ------------------------------------------------------------
+//
+// 32 bytes aleatorios = 256 bits de entropía.
+//
+// Al convertirlos a hexadecimal obtenemos un token
+// de 64 caracteres.
+//
+const SESSION_TOKEN_BYTES = 32;
+
+
+// Duración inicial de una sesión.
+//
+// Para esta Fase 8.1 utilizaremos 7 días.
+//
+// Más adelante este valor se podrá mover a configuración
+// o a una variable dentro de .env.
+//
+const SESSION_DURATION_DAYS = 7;
 
 
 // ------------------------------------------------------------
 // ERRORES DE REGISTRO
 // ------------------------------------------------------------
 //
-// Creamos errores específicos de nuestra aplicación.
+// Permite distinguir los conflictos posibles durante
+// el registro:
 //
-// Esto permitirá que más adelante el controller pueda distinguir:
+// - email ya utilizado;
+// - displayName ya utilizado.
 //
-// EMAIL_ALREADY_EXISTS
-// DISPLAY_NAME_ALREADY_EXISTS
-//
-// y devolver al cliente HTTP un error adecuado, por ejemplo 409.
+// El controller podrá transformar posteriormente estos
+// errores en respuestas HTTP 409 Conflict.
 //
 export class RegisterConflictError extends Error {
 
@@ -43,6 +73,31 @@ export class RegisterConflictError extends Error {
         super(code);
 
         this.name = "RegisterConflictError";
+    }
+}
+
+
+// ------------------------------------------------------------
+// ERRORES DE LOGIN
+// ------------------------------------------------------------
+//
+// No diferenciamos públicamente entre:
+//
+// - email inexistente;
+// - contraseña incorrecta.
+//
+// Ambos casos producirán:
+//
+// INVALID_CREDENTIALS
+//
+// Esto evita revelar si una determinada cuenta existe.
+//
+export class InvalidCredentialsError extends Error {
+
+    constructor() {
+        super("INVALID_CREDENTIALS");
+
+        this.name = "InvalidCredentialsError";
     }
 }
 
@@ -101,15 +156,14 @@ export async function registerUser(input: RegisterInput) {
     // 3. HASH DE LA CONTRASEÑA
     // --------------------------------------------------------
     //
-    // input.password contiene temporalmente la contraseña real.
+    // input.password contiene temporalmente la contraseña
+    // original enviada por el usuario.
     //
-    // PostgreSQL NO recibirá nunca ese valor.
+    // PostgreSQL nunca recibirá ese valor.
     //
-    // bcrypt.hash() devuelve algo parecido a:
+    // bcrypt.hash() genera el hash que almacenaremos en:
     //
-    // $2b$10$...
-    //
-    // Ese valor será lo que almacenaremos en password_hash.
+    // users.password_hash
     //
 
     const passwordHash = await bcrypt.hash(
@@ -129,10 +183,11 @@ export async function registerUser(input: RegisterInput) {
             displayName: input.displayName
         },
 
-        // No queremos devolver passwordHash fuera del servicio.
+        // No queremos devolver passwordHash fuera
+        // del servicio.
         //
-        // Con select elegimos únicamente los campos públicos
-        // que necesitamos.
+        // Por eso seleccionamos únicamente los datos
+        // públicos del usuario.
         select: {
             id: true,
             email: true,
@@ -147,4 +202,199 @@ export async function registerUser(input: RegisterInput) {
     // --------------------------------------------------------
 
     return user;
+}
+
+
+// ------------------------------------------------------------
+// LOGIN USER
+// ------------------------------------------------------------
+//
+// Comprueba las credenciales del usuario y, si son correctas,
+// crea una nueva Session.
+//
+// Flujo:
+//
+// 1. Buscar User por email.
+// 2. Comprobar contraseña con bcrypt.
+// 3. Generar token aleatorio.
+// 4. Generar SHA-256 del token.
+// 5. Calcular fecha de expiración.
+// 6. Crear Session en PostgreSQL.
+// 7. Devolver User público + token real + expiración.
+//
+export async function loginUser(input: LoginInput) {
+
+    // --------------------------------------------------------
+    // 1. BUSCAR USUARIO
+    // --------------------------------------------------------
+    //
+    // Aquí necesitamos recuperar passwordHash porque debemos
+    // comprobar la contraseña.
+    //
+    // Este dato no saldrá del servicio.
+    //
+
+    const user = await prisma.user.findUnique({
+        where: {
+            email: input.email
+        },
+        select: {
+            id: true,
+            email: true,
+            displayName: true,
+            createdAt: true,
+            passwordHash: true
+        }
+    });
+
+
+    // --------------------------------------------------------
+    // 2. USUARIO INEXISTENTE
+    // --------------------------------------------------------
+
+    if (!user) {
+        throw new InvalidCredentialsError();
+    }
+
+
+    // --------------------------------------------------------
+    // 3. COMPROBAR CONTRASEÑA
+    // --------------------------------------------------------
+    //
+    // bcrypt.compare() compara:
+    //
+    // contraseña enviada por el usuario
+    //
+    //              VS
+    //
+    // passwordHash almacenado en PostgreSQL
+    //
+    // Devuelve true si coinciden.
+    //
+
+    const passwordMatches = await bcrypt.compare(
+        input.password,
+        user.passwordHash
+    );
+
+
+    // --------------------------------------------------------
+    // 4. CONTRASEÑA INCORRECTA
+    // --------------------------------------------------------
+
+    if (!passwordMatches) {
+        throw new InvalidCredentialsError();
+    }
+
+
+    // --------------------------------------------------------
+    // 5. GENERAR TOKEN DE SESIÓN
+    // --------------------------------------------------------
+    //
+    // Este es el secreto que recibirá el cliente.
+    //
+    // randomBytes() utiliza un generador criptográficamente
+    // seguro.
+    //
+    // Lo convertimos a hexadecimal para transportarlo
+    // fácilmente mediante HTTP.
+    //
+
+    const token = randomBytes(
+        SESSION_TOKEN_BYTES
+    ).toString("hex");
+
+
+    // --------------------------------------------------------
+    // 6. GENERAR HASH DEL TOKEN
+    // --------------------------------------------------------
+    //
+    // El token REAL nunca se almacena en PostgreSQL.
+    //
+    // En la BD guardamos únicamente:
+    //
+    // SHA-256(token)
+    //
+    // Más adelante, cuando Unity envíe el token:
+    //
+    // token recibido
+    //      ↓
+    // SHA-256
+    //      ↓
+    // buscar tokenHash en sessions
+    //
+
+    const tokenHash = createHash("sha256")
+        .update(token)
+        .digest("hex");
+
+
+    // --------------------------------------------------------
+    // 7. CALCULAR CADUCIDAD
+    // --------------------------------------------------------
+
+    const expiresAt = new Date();
+
+    expiresAt.setDate(
+        expiresAt.getDate() + SESSION_DURATION_DAYS
+    );
+
+
+    // --------------------------------------------------------
+    // 8. CREAR SESSION
+    // --------------------------------------------------------
+    //
+    // Esta operación realiza un INSERT real en:
+    //
+    // sessions
+    //
+    // Guardamos:
+    //
+    // userId
+    // tokenHash
+    // expiresAt
+    //
+    // createdAt lo genera automáticamente Prisma/PostgreSQL.
+    //
+    // lastSeenAt y revokedAt empiezan como NULL.
+    //
+
+    const session = await prisma.session.create({
+        data: {
+            userId: user.id,
+            tokenHash,
+            expiresAt
+        },
+        select: {
+            expiresAt: true
+        }
+    });
+
+
+    // --------------------------------------------------------
+    // 9. DEVOLVER LOGIN
+    // --------------------------------------------------------
+    //
+    // El cliente recibe:
+    //
+    // - información pública del usuario;
+    // - token REAL;
+    // - fecha de expiración.
+    //
+    // NO recibe:
+    //
+    // - passwordHash;
+    // - tokenHash.
+    //
+
+    return {
+        user: {
+            id: user.id,
+            email: user.email,
+            displayName: user.displayName,
+            createdAt: user.createdAt
+        },
+        token,
+        expiresAt: session.expiresAt
+    };
 }
