@@ -1,0 +1,24 @@
+# Dependencias instaladas en la máquina host.
+# Docker instalará las suyas propias.
+node_modules/
+
+# Build local.
+# Docker generará su propio dist/.
+dist/
+
+# Git no forma parte de la imagen.
+.git/
+
+# Variables privadas.
+# Docker Compose las inyectará en ejecución.
+.env
+
+# Backups de PostgreSQL.
+backups/
+
+# Logs.
+*.log
+npm-debug.log*
+
+# Archivos del sistema/editor.
+.DS_Store

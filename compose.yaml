@@ -1,4 +1,11 @@
 services:
+
+  # ==========================================================
+  # POSTGRESQL
+  # ==========================================================
+  #
+  # Base de datos persistente de CapsuleArena.
+  #
   postgres:
     image: postgres:18.4
     container_name: capsulearena-postgres
@@ -8,6 +15,13 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
 
+    # PostgreSQL solo queda expuesto a la propia VM.
+    #
+    # Desde otros contenedores NO utilizaremos 127.0.0.1.
+    # Utilizaremos el nombre del servicio:
+    #
+    # postgres:5432
+    #
     ports:
       - "127.0.0.1:5432:5432"
 
@@ -15,10 +29,107 @@ services:
       - postgres_data:/var/lib/postgresql
 
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"
+        ]
       interval: 10s
       timeout: 5s
       retries: 5
+
+    restart: unless-stopped
+
+
+  # ==========================================================
+  # PRISMA MIGRATIONS
+  # ==========================================================
+  #
+  # Contenedor temporal.
+  #
+  # Flujo:
+  #
+  # PostgreSQL healthy
+  #       ↓
+  # prisma migrate deploy
+  #       ↓
+  # contenedor termina con éxito
+  #       ↓
+  # CapsuleArena API puede arrancar
+  #
+  migrate:
+    build:
+      context: .
+      target: migrate
+
+    environment:
+      DATABASE_URL: >-
+        postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+    restart: "no"
+
+
+  # ==========================================================
+  # CAPSULEARENA API
+  # ==========================================================
+  #
+  # Node.js + Express + WebSocket + Prisma.
+  #
+  api:
+    build:
+      context: .
+      target: runtime
+
+    container_name: capsulearena-api
+
+    environment:
+      # Dentro de Docker:
+      #
+      # postgres
+      #
+      # es el nombre DNS interno del contenedor PostgreSQL.
+      #
+      # 127.0.0.1 aquí sería incorrecto porque apuntaría
+      # al propio contenedor de la API.
+      #
+      DATABASE_URL: >-
+        postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+
+    # Debe ser accesible desde Windows/Unity mediante:
+    #
+    # http://192.168.1.73:3000
+    # ws://192.168.1.73:3000/ws
+    #
+    ports:
+      - "3000:3000"
+
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/health').then(r => { if (!r.ok) process.exit(1); }).catch(() => process.exit(1))"
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+    restart: unless-stopped
+
+
+# ============================================================
+# PERSISTENCIA
+# ============================================================
 
 volumes:
   postgres_data:
