@@ -136,3 +136,66 @@ export function isWebSocketConnectionActive(
     // abierto y puede recibir mensajes.
     return socket.readyState === socket.OPEN;
 }
+
+// ------------------------------------------------------------
+// DISCONNECT REPLACED SESSION
+// ------------------------------------------------------------
+//
+// Desconecta el WebSocket asociado a una Session que acaba
+// de ser sustituida por otro login.
+//
+// Flujo previsto:
+//
+// Session A acepta challenge
+//          ↓
+// PostgreSQL revoca Session A
+//          ↓
+// enviamos "session_replaced"
+//          ↓
+// cerramos WebSocket A
+//
+// El evento "close" de ws.server.ts eliminará después
+// automáticamente la conexión del registry.
+//
+export function disconnectReplacedSession(
+    sessionId: string
+): void {
+
+    const socket =
+        activeConnections.get(
+            sessionId
+        );
+
+
+    // Puede haberse desconectado justo antes de llegar aquí.
+    if (!socket) {
+        return;
+    }
+
+
+    // Si todavía está abierto, avisamos al cliente antes
+    // de cerrar la conexión.
+    if (
+        socket.readyState === socket.OPEN
+    ) {
+
+        socket.send(
+            JSON.stringify({
+                type: "session_replaced"
+            })
+        );
+
+
+        // 4001 es un código privado de aplicación.
+        //
+        // Los códigos 4000-4999 pueden utilizarse para
+        // protocolos propios de una aplicación WebSocket.
+        //
+        // Unity podrá distinguir posteriormente este cierre
+        // de una pérdida de red normal.
+        socket.close(
+            4001,
+            "SESSION_REPLACED"
+        );
+    }
+}

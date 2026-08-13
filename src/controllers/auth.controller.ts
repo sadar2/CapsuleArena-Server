@@ -1,4 +1,7 @@
-import type { Request, Response } from "express";
+import type {
+    Request,
+    Response
+} from "express";
 
 import {
     loginSchema,
@@ -11,13 +14,14 @@ import {
     loginUser,
     logoutSession,
     RegisterConflictError,
-    registerUser
+    registerUser,
+    SessionReplacementError
 } from "../services/auth.service.js";
 
 
-// ------------------------------------------------------------
+// ============================================================
 // REGISTER CONTROLLER
-// ------------------------------------------------------------
+// ============================================================
 //
 // Gestiona:
 //
@@ -28,7 +32,7 @@ import {
 // 1. Leer request.body.
 // 2. Validar los datos con Zod.
 // 3. Llamar a registerUser().
-// 4. Traducir el resultado a HTTP.
+// 4. Traducir el resultado del servicio a HTTP.
 //
 export async function registerController(
     request: Request,
@@ -39,9 +43,10 @@ export async function registerController(
     // 1. VALIDAR BODY
     // --------------------------------------------------------
 
-    const validationResult = registerSchema.safeParse(
-        request.body
-    );
+    const validationResult =
+        registerSchema.safeParse(
+            request.body
+        );
 
 
     // --------------------------------------------------------
@@ -50,12 +55,16 @@ export async function registerController(
 
     if (!validationResult.success) {
 
-        const errors = validationResult.error.issues.map(
-            (issue) => ({
-                field: issue.path.join("."),
-                message: issue.message
-            })
-        );
+        const errors =
+            validationResult.error.issues.map(
+                (issue) => ({
+                    field:
+                        issue.path.join("."),
+                    message:
+                        issue.message
+                })
+            );
+
 
         response.status(400).json({
             error: "VALIDATION_ERROR",
@@ -72,17 +81,19 @@ export async function registerController(
 
     try {
 
-        const user = await registerUser(
-            validationResult.data
-        );
+        const user =
+            await registerUser(
+                validationResult.data
+            );
 
 
         // ----------------------------------------------------
         // 4. REGISTRO CORRECTO
         // ----------------------------------------------------
         //
-        // 201 Created:
-        // se ha creado un nuevo recurso.
+        // HTTP 201 Created:
+        //
+        // se ha creado un nuevo recurso User.
         //
 
         response.status(201).json({
@@ -94,10 +105,20 @@ export async function registerController(
     catch (error) {
 
         // ----------------------------------------------------
-        // 5. CONFLICTOS
+        // 5. CONFLICTO DE REGISTRO
         // ----------------------------------------------------
+        //
+        // Casos:
+        //
+        // EMAIL_ALREADY_EXISTS
+        //
+        // DISPLAY_NAME_ALREADY_EXISTS
+        //
 
-        if (error instanceof RegisterConflictError) {
+        if (
+            error instanceof
+            RegisterConflictError
+        ) {
 
             response.status(409).json({
                 error: error.code
@@ -116,6 +137,7 @@ export async function registerController(
             error
         );
 
+
         response.status(500).json({
             error: "INTERNAL_SERVER_ERROR"
         });
@@ -123,9 +145,9 @@ export async function registerController(
 }
 
 
-// ------------------------------------------------------------
+// ============================================================
 // LOGIN CONTROLLER
-// ------------------------------------------------------------
+// ============================================================
 //
 // Gestiona:
 //
@@ -134,9 +156,17 @@ export async function registerController(
 // Responsabilidades:
 //
 // 1. Leer request.body.
-// 2. Validarlo con loginSchema.
-// 3. Llamar a loginUser().
-// 4. Devolver usuario + token + expiración.
+// 2. Validar mediante loginSchema.
+// 3. Ejecutar loginUser().
+// 4. Traducir sus posibles resultados a HTTP.
+//
+// IMPORTANTE:
+//
+// loginUser() puede permanecer esperando mientras una
+// Session A responde por WebSocket a un challenge.
+//
+// Express/Node puede seguir atendiendo otras peticiones
+// mientras este await permanece pendiente.
 //
 export async function loginController(
     request: Request,
@@ -147,9 +177,10 @@ export async function loginController(
     // 1. VALIDAR BODY
     // --------------------------------------------------------
 
-    const validationResult = loginSchema.safeParse(
-        request.body
-    );
+    const validationResult =
+        loginSchema.safeParse(
+            request.body
+        );
 
 
     // --------------------------------------------------------
@@ -158,12 +189,16 @@ export async function loginController(
 
     if (!validationResult.success) {
 
-        const errors = validationResult.error.issues.map(
-            (issue) => ({
-                field: issue.path.join("."),
-                message: issue.message
-            })
-        );
+        const errors =
+            validationResult.error.issues.map(
+                (issue) => ({
+                    field:
+                        issue.path.join("."),
+                    message:
+                        issue.message
+                })
+            );
+
 
         response.status(400).json({
             error: "VALIDATION_ERROR",
@@ -180,18 +215,28 @@ export async function loginController(
 
     try {
 
-        const loginResult = await loginUser(
-            validationResult.data
-        );
+        const loginResult =
+            await loginUser(
+                validationResult.data
+            );
 
 
         // ----------------------------------------------------
         // 4. LOGIN CORRECTO
         // ----------------------------------------------------
         //
-        // 200 OK:
-        // las credenciales son correctas y la sesión
-        // ha sido creada.
+        // HTTP 200 OK.
+        //
+        // Puede haberse producido porque:
+        //
+        // - no existía otra Session;
+        //
+        // - había solamente Sessions zombie;
+        //
+        // - Session A aceptó ser sustituida;
+        //
+        // - Session A desapareció antes del challenge
+        //   y fue tratada como zombie.
         //
 
         response.status(200).json(
@@ -206,45 +251,89 @@ export async function loginController(
         // 5. CREDENCIALES INCORRECTAS
         // ----------------------------------------------------
         //
-        // Tanto:
+        // No distinguimos entre:
         //
-        // - usuario inexistente
-        // - contraseña incorrecta
+        // - usuario inexistente;
+        // - contraseña incorrecta.
         //
-        // devuelven exactamente la misma respuesta.
+        // Ambos producen:
+        //
+        // HTTP 401
+        // INVALID_CREDENTIALS
         //
 
-        if (error instanceof InvalidCredentialsError) {
+        if (
+            error instanceof
+            InvalidCredentialsError
+        ) {
 
             response.status(401).json({
-                error: "INVALID_CREDENTIALS"
+                error:
+                    "INVALID_CREDENTIALS"
             });
 
             return;
         }
 
+
         // ----------------------------------------------------
-        // 6. SESIÓN EXISTENTE
+        // 6. SESSION RECIÉN CREADA
         // ----------------------------------------------------
         //
-        // Las credenciales son correctas, pero existe otra
-        // Session que todavía no debemos sustituir.
+        // Una Session acaba de ser creada y todavía se
+        // encuentra dentro del periodo de gracia para abrir
+        // su WebSocket.
         //
-        // 409 Conflict:
-        // la petición es válida, pero entra en conflicto con
-        // el estado actual de la cuenta.
+        // No la sustituimos todavía.
         //
-        if (error instanceof ExistingSessionError) {
+
+        if (
+            error instanceof
+            ExistingSessionError
+        ) {
 
             response.status(409).json({
-            error: error.code
+                error: error.code
             });
 
             return;
         }
 
+
         // ----------------------------------------------------
-        // 7. ERROR INESPERADO
+        // 7. SUSTITUCIÓN DE SESIÓN
+        // ----------------------------------------------------
+        //
+        // Posibles respuestas:
+        //
+        // SESSION_REPLACEMENT_DENIED
+        //
+        //     Session A ha pulsado DENY.
+        //
+        // SESSION_REPLACEMENT_IN_PROGRESS
+        //
+        //     ya existe otro login esperando una respuesta
+        //     de Session A.
+        //
+        // Ambos son conflictos con el estado actual de la
+        // cuenta, por lo que devolvemos HTTP 409.
+        //
+
+        if (
+            error instanceof
+            SessionReplacementError
+        ) {
+
+            response.status(409).json({
+                error: error.code
+            });
+
+            return;
+        }
+
+
+        // ----------------------------------------------------
+        // 8. ERROR INESPERADO
         // ----------------------------------------------------
 
         console.error(
@@ -252,33 +341,36 @@ export async function loginController(
             error
         );
 
+
         response.status(500).json({
-            error: "INTERNAL_SERVER_ERROR"
+            error:
+                "INTERNAL_SERVER_ERROR"
         });
     }
 }
-// ------------------------------------------------------------
+
+
+// ============================================================
 // ME CONTROLLER
-// ------------------------------------------------------------
+// ============================================================
 //
 // Gestiona:
 //
 // GET /me
 //
-// Esta ruta estará protegida por requireAuth.
+// Esta ruta está protegida por requireAuth.
 //
-// Por tanto, cuando este controller se ejecuta,
-// el middleware ya ha comprobado:
+// Cuando llegamos aquí, el middleware ya ha comprobado:
 //
-// - que existe token;
+// - que existe Authorization Bearer;
 // - que el token tiene formato válido;
 // - que existe la Session;
 // - que no está revocada;
 // - que no está expirada.
 //
-// requireAuth también ha guardado el usuario en:
+// El middleware deja el contexto autenticado en:
 //
-// response.locals.auth.user
+// response.locals.auth
 //
 export async function meController(
     _request: Request,
@@ -286,17 +378,15 @@ export async function meController(
 ): Promise<void> {
 
     // --------------------------------------------------------
-    // USUARIO AUTENTICADO
+    // 1. OBTENER USER AUTENTICADO
     // --------------------------------------------------------
-    //
-    // response.locals sirve para compartir información entre
-    // middleware y controllers durante ESTA petición.
-    //
-    const user = response.locals.auth.user;
+
+    const user =
+        response.locals.auth.user;
 
 
     // --------------------------------------------------------
-    // RESPUESTA
+    // 2. RESPUESTA
     // --------------------------------------------------------
 
     response.status(200).json({
@@ -304,22 +394,22 @@ export async function meController(
     });
 }
 
-// ------------------------------------------------------------
+
+// ============================================================
 // LOGOUT CONTROLLER
-// ------------------------------------------------------------
+// ============================================================
 //
 // Gestiona:
 //
 // POST /auth/logout
 //
-// Esta ruta estará protegida por requireAuth.
+// Esta ruta también está protegida mediante requireAuth.
 //
-// Cuando llegamos aquí, el middleware ya ha comprobado
-// que el token corresponde a una Session válida.
-//
-// requireAuth ha dejado el identificador de esa sesión en:
+// El middleware ya ha dejado:
 //
 // response.locals.auth.sessionId
+//
+// con la Session concreta correspondiente al Bearer token.
 //
 export async function logoutController(
     _request: Request,
@@ -349,10 +439,9 @@ export async function logoutController(
         // 3. LOGOUT CORRECTO
         // ----------------------------------------------------
         //
-        // La cuenta User sigue existiendo.
+        // No eliminamos el User.
         //
-        // Solamente hemos marcado esta Session concreta
-        // como revocada.
+        // Únicamente revocamos esta Session concreta.
         //
 
         response.status(200).json({
@@ -372,8 +461,10 @@ export async function logoutController(
             error
         );
 
+
         response.status(500).json({
-            error: "INTERNAL_SERVER_ERROR"
+            error:
+                "INTERNAL_SERVER_ERROR"
         });
     }
 }
