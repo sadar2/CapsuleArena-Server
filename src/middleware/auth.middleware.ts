@@ -1,37 +1,37 @@
-import {
-    createHash
-} from "node:crypto";
-
 import type {
     NextFunction,
     Request,
     Response
 } from "express";
 
-import { prisma } from "../lib/prisma.js";
+import {
+    validateSessionToken
+} from "../services/session.service.js";
 
 
 // ------------------------------------------------------------
 // AUTH MIDDLEWARE
 // ------------------------------------------------------------
 //
-// Protege endpoints que solo pueden utilizar usuarios
-// autenticados.
+// Protege endpoints HTTP que requieren una Session válida.
 //
-// El cliente deberá enviar:
+// El cliente debe enviar:
 //
 // Authorization: Bearer TOKEN_REAL
 //
-// Flujo:
+// Este middleware se encarga únicamente de:
 //
-// 1. Leer cabecera Authorization.
-// 2. Extraer token.
-// 3. Calcular SHA-256(token).
-// 4. Buscar Session por tokenHash.
-// 5. Comprobar expiración.
-// 6. Comprobar que no esté revocada.
-// 7. Guardar usuario y sessionId en response.locals.
-// 8. Permitir continuar con next().
+// 1. Leer Authorization.
+// 2. Extraer el token Bearer.
+// 3. Delegar su validación en validateSessionToken().
+// 4. Guardar el contexto autenticado en response.locals.
+// 5. Continuar con next().
+//
+// La lógica de seguridad de la Session vive ahora en:
+//
+// session.service.ts
+//
+// y podrá reutilizarse también desde WebSocket.
 //
 export async function requireAuth(
     request: Request,
@@ -62,15 +62,12 @@ export async function requireAuth(
 
 
     // --------------------------------------------------------
-    // 3. EXTRAER TOKEN
+    // 3. EXTRAER BEARER TOKEN
     // --------------------------------------------------------
     //
-    // Esperamos exactamente:
+    // Formato esperado:
     //
-    // Bearer 0123456789abcdef...
-    //
-    // split(/\s+/) separa el texto utilizando uno o
-    // varios espacios.
+    // Authorization: Bearer TOKEN
     //
 
     const parts = authorizationHeader
@@ -78,11 +75,6 @@ export async function requireAuth(
         .split(/\s+/);
 
 
-    // Deben existir exactamente dos partes:
-    //
-    // parts[0] = Bearer
-    // parts[1] = token
-    //
     if (
         parts.length !== 2 ||
         parts[0]?.toLowerCase() !== "bearer"
@@ -99,23 +91,7 @@ export async function requireAuth(
     const token = parts[1];
 
 
-    // --------------------------------------------------------
-    // 4. VALIDAR FORMATO DEL TOKEN
-    // --------------------------------------------------------
-    //
-    // Nosotros generamos:
-    //
-    // randomBytes(32).toString("hex")
-    //
-    // Por tanto, nuestros tokens tienen:
-    //
-    // 64 caracteres hexadecimales.
-    //
-
-    if (
-        !token ||
-        !/^[a-f0-9]{64}$/i.test(token)
-    ) {
+    if (!token) {
 
         response.status(401).json({
             error: "UNAUTHORIZED"
@@ -126,59 +102,29 @@ export async function requireAuth(
 
 
     // --------------------------------------------------------
-    // 5. CALCULAR HASH DEL TOKEN
+    // 4. VALIDAR SESSION
     // --------------------------------------------------------
     //
-    // PostgreSQL NO contiene el token real.
+    // validateSessionToken() se ocupa de:
     //
-    // Por eso repetimos exactamente la misma operación
-    // utilizada durante login:
-    //
-    // SHA-256(token recibido)
-    //
-
-    const tokenHash = createHash("sha256")
-        .update(token)
-        .digest("hex");
-
-
-    // --------------------------------------------------------
-    // 6. BUSCAR SESSION
-    // --------------------------------------------------------
-    //
-    // tokenHash es UNIQUE en PostgreSQL.
-    //
-    // Además recuperamos directamente el User relacionado,
-    // pero solamente los campos públicos necesarios.
+    // - comprobar formato del token;
+    // - calcular SHA-256;
+    // - localizar Session;
+    // - comprobar revokedAt;
+    // - comprobar expiresAt;
+    // - actualizar lastSeenAt;
+    // - devolver sessionId + User.
     //
 
-    const session = await prisma.session.findUnique({
-        where: {
-            tokenHash
-        },
-
-        select: {
-            id: true,
-            expiresAt: true,
-            revokedAt: true,
-
-            user: {
-                select: {
-                    id: true,
-                    email: true,
-                    displayName: true,
-                    createdAt: true
-                }
-            }
-        }
-    });
+    const authContext =
+        await validateSessionToken(token);
 
 
     // --------------------------------------------------------
-    // 7. SESSION INEXISTENTE
+    // 5. TOKEN / SESSION INVÁLIDOS
     // --------------------------------------------------------
 
-    if (!session) {
+    if (!authContext) {
 
         response.status(401).json({
             error: "UNAUTHORIZED"
@@ -189,85 +135,24 @@ export async function requireAuth(
 
 
     // --------------------------------------------------------
-    // 8. SESSION REVOCADA
+    // 6. GUARDAR CONTEXTO
     // --------------------------------------------------------
     //
-    // revokedAt != null significa que la sesión ya fue
-    // invalidada, por ejemplo mediante logout.
+    // GET /me utiliza:
+    //
+    // response.locals.auth.user
+    //
+    // POST /auth/logout utiliza:
+    //
+    // response.locals.auth.sessionId
     //
 
-    if (session.revokedAt !== null) {
-
-        response.status(401).json({
-            error: "UNAUTHORIZED"
-        });
-
-        return;
-    }
+    response.locals.auth = authContext;
 
 
     // --------------------------------------------------------
-    // 9. SESSION EXPIRADA
+    // 7. CONTINUAR
     // --------------------------------------------------------
-
-    const now = new Date();
-
-    if (session.expiresAt <= now) {
-
-        response.status(401).json({
-            error: "UNAUTHORIZED"
-        });
-
-        return;
-    }
-
-
-    // --------------------------------------------------------
-    // 10. ACTUALIZAR ÚLTIMA ACTIVIDAD
-    // --------------------------------------------------------
-    //
-    // Como la sesión ha demostrado ser válida, actualizamos:
-    //
-    // sessions.last_seen_at
-    //
-
-    await prisma.session.update({
-        where: {
-            id: session.id
-        },
-        data: {
-            lastSeenAt: now
-        }
-    });
-
-
-    // --------------------------------------------------------
-    // 11. GUARDAR CONTEXTO DE AUTENTICACIÓN
-    // --------------------------------------------------------
-    //
-    // response.locals permite compartir información entre
-    // middleware y el controller que se ejecutará después.
-    //
-    // GET /me necesitará user.
-    //
-    // POST /auth/logout necesitará sessionId.
-    //
-
-    response.locals.auth = {
-        sessionId: session.id,
-        user: session.user
-    };
-
-
-    // --------------------------------------------------------
-    // 12. CONTINUAR
-    // --------------------------------------------------------
-    //
-    // Todo es correcto.
-    //
-    // Permitimos que Express ejecute el siguiente elemento
-    // de la cadena, normalmente el controller.
-    //
 
     next();
 }

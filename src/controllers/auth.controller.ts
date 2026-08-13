@@ -6,6 +6,7 @@ import {
 } from "../schemas/auth.schemas.js";
 
 import {
+    ExistingSessionError,
     InvalidCredentialsError,
     loginUser,
     logoutSession,
@@ -222,9 +223,28 @@ export async function loginController(
             return;
         }
 
+        // ----------------------------------------------------
+        // 6. SESIÓN EXISTENTE
+        // ----------------------------------------------------
+        //
+        // Las credenciales son correctas, pero existe otra
+        // Session que todavía no debemos sustituir.
+        //
+        // 409 Conflict:
+        // la petición es válida, pero entra en conflicto con
+        // el estado actual de la cuenta.
+        //
+        if (error instanceof ExistingSessionError) {
+
+            response.status(409).json({
+            error: error.code
+            });
+
+            return;
+        }
 
         // ----------------------------------------------------
-        // 6. ERROR INESPERADO
+        // 7. ERROR INESPERADO
         // ----------------------------------------------------
 
         console.error(

@@ -12,6 +12,13 @@ import type {
     RegisterInput
 } from "../schemas/auth.schemas.js";
 
+import {
+    getUserSessionPresence
+} from "./session-presence.service.js";
+
+import {
+    revokeSessions
+} from "./session.service.js";
 
 // ------------------------------------------------------------
 // CONFIGURACIÓN DE BCRYPT
@@ -101,7 +108,38 @@ export class InvalidCredentialsError extends Error {
     }
 }
 
+// ------------------------------------------------------------
+// ERROR DE SESIÓN EXISTENTE
+// ------------------------------------------------------------
+//
+// Se utiliza cuando las credenciales son correctas pero
+// todavía existe otra Session que no puede ser sustituida
+// automáticamente.
+//
+// Por ahora tenemos dos casos:
+//
+// SESSION_ALREADY_ACTIVE
+//     Existe una Session con WebSocket activo.
+//
+// SESSION_CONNECTING
+//     Existe una Session recién creada que todavía está dentro
+//     del periodo de gracia para conectar su WebSocket.
+//
+// El caso SESSION_ALREADY_ACTIVE será sustituido en el
+// siguiente bloque por el challenge WebSocket.
+//
+export class ExistingSessionError extends Error {
 
+    constructor(
+        public readonly code:
+            | "SESSION_ALREADY_ACTIVE"
+            | "SESSION_CONNECTING"
+    ) {
+        super(code);
+
+        this.name = "ExistingSessionError";
+    }
+}
 // ------------------------------------------------------------
 // REGISTER USER
 // ------------------------------------------------------------
@@ -300,13 +338,89 @@ export async function loginUser(input: LoginInput) {
     // fácilmente mediante HTTP.
     //
 
+    // --------------------------------------------------------
+// 5. COMPROBAR SESIONES EXISTENTES
+// --------------------------------------------------------
+//
+// Las credenciales ya son correctas.
+//
+// Antes de crear una nueva Session debemos comprobar si
+// este mismo usuario conserva sesiones válidas anteriores.
+//
+const sessionPresence =
+    await getUserSessionPresence(
+        user.id
+    );
+
+
+// --------------------------------------------------------
+// 6. LIMPIAR SESIONES ZOMBIE
+// --------------------------------------------------------
+//
+// Una Session zombie:
+//
+// - todavía es válida según PostgreSQL;
+// - pero ya no tiene WebSocket conectado;
+// - y ha superado el periodo de gracia.
+//
+// Conservamos la fila como historial, pero la revocamos.
+//
+const zombieSessionIds =
+    sessionPresence.zombieSessions.map(
+        (session) => session.id
+    );
+
+await revokeSessions(
+    zombieSessionIds
+);
+
+
+// --------------------------------------------------------
+// 7. ¿EXISTE UNA SESSION REALMENTE CONECTADA?
+// --------------------------------------------------------
+//
+// Todavía NO hacemos el challenge.
+//
+// En este paso detenemos el login de forma controlada.
+// En 8.2.6 sustituiremos este error por:
+//
+// Login B
+//    ↓
+// challenge a Session A
+//    ↓
+// accept / deny / timeout
+//
+if (
+    sessionPresence.liveSessions.length > 0
+) {
+    throw new ExistingSessionError(
+        "SESSION_ALREADY_ACTIVE"
+    );
+}
+
+
+// --------------------------------------------------------
+// 8. ¿EXISTE UNA SESSION RECIÉN CREADA?
+// --------------------------------------------------------
+//
+// No la consideramos zombie porque todavía puede estar
+// esperando a que su cliente abra el WebSocket.
+//
+if (
+    sessionPresence.connectingSessions.length > 0
+) {
+    throw new ExistingSessionError(
+        "SESSION_CONNECTING"
+    );
+}
+
     const token = randomBytes(
         SESSION_TOKEN_BYTES
     ).toString("hex");
 
 
     // --------------------------------------------------------
-    // 6. GENERAR HASH DEL TOKEN
+    // 9. GENERAR HASH DEL TOKEN
     // --------------------------------------------------------
     //
     // El token REAL nunca se almacena en PostgreSQL.
@@ -330,7 +444,7 @@ export async function loginUser(input: LoginInput) {
 
 
     // --------------------------------------------------------
-    // 7. CALCULAR CADUCIDAD
+    // 10. CALCULAR CADUCIDAD
     // --------------------------------------------------------
 
     const expiresAt = new Date();
@@ -341,7 +455,7 @@ export async function loginUser(input: LoginInput) {
 
 
     // --------------------------------------------------------
-    // 8. CREAR SESSION
+    // 11. CREAR SESSION
     // --------------------------------------------------------
     //
     // Esta operación realiza un INSERT real en:
@@ -372,7 +486,7 @@ export async function loginUser(input: LoginInput) {
 
 
     // --------------------------------------------------------
-    // 9. DEVOLVER LOGIN
+    // 12. DEVOLVER LOGIN
     // --------------------------------------------------------
     //
     // El cliente recibe:
