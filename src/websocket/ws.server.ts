@@ -6,6 +6,10 @@ import {
     WebSocketServer
 } from "ws";
 
+import type {
+    WebSocket
+} from "ws";
+
 import {
     validateSessionToken
 } from "../services/session.service.js";
@@ -22,8 +26,75 @@ import {
 
 
 // ------------------------------------------------------------
-// WEBSOCKET SERVER
+// CONFIGURACIÓN DEL HEARTBEAT WEBSOCKET
 // ------------------------------------------------------------
+//
+// Cada 5 segundos el servidor comprobará que los clientes
+// WebSocket siguen respondiendo.
+//
+// El objetivo es detectar conexiones rotas que podrían quedar
+// aparentemente OPEN durante bastante tiempo a nivel TCP.
+//
+// Ejemplos:
+//
+// - pérdida repentina de Wi-Fi;
+// - desconexión de cable;
+// - caída de red;
+// - cliente que desaparece sin cerrar limpiamente el socket.
+//
+// El protocolo será:
+//
+// servidor
+//    ↓
+// PING
+//    ↓
+// cliente
+//    ↓
+// PONG
+//
+// Si en el siguiente ciclo no hemos recibido PONG:
+//
+// socket.terminate()
+//
+// Esto disparará posteriormente el evento "close", que ya
+// tenemos conectado con:
+//
+// removeWebSocketConnection()
+// notifySessionDisconnected()
+//
+const WEBSOCKET_HEARTBEAT_INTERVAL_MS =
+    5_000;
+
+
+// ------------------------------------------------------------
+// ESTADO DE VIDA DE LOS SOCKETS
+// ------------------------------------------------------------
+//
+// WebSocket → boolean
+//
+// true:
+//     el cliente ha demostrado recientemente que sigue vivo.
+//
+// false:
+//     hemos enviado un PING y todavía no hemos recibido PONG.
+//
+// Utilizamos WeakMap porque el estado pertenece únicamente
+// al objeto WebSocket mientras ese objeto exista.
+//
+// Conceptualmente en C# sería parecido a mantener:
+//
+// Dictionary<WebSocket, bool>
+//
+// pero sin obligarnos a conservar referencias adicionales
+// cuando el WebSocket deja de existir.
+//
+const socketAlive =
+    new WeakMap<WebSocket, boolean>();
+
+
+// ============================================================
+// WEBSOCKET SERVER
+// ============================================================
 //
 // Conecta el servidor WebSocket al mismo servidor HTTP
 // utilizado por Express.
@@ -36,32 +107,162 @@ import {
 //
 // ws://192.168.1.73:3000/ws
 //
-// El WebSocket se autentica mediante una Session real
-// de CapsuleArena.
+// Responsabilidades actuales:
 //
-// Además, empieza a gestionar el protocolo de sustitución
-// de sesión mediante:
-//
-// session_challenge
-// session_challenge_response
+// - aceptar conexiones WebSocket;
+// - autenticar mediante Session;
+// - mantener sessionId → socket;
+// - gestionar session_challenge_response;
+// - detectar desconexiones;
+// - detectar conexiones rotas mediante heartbeat.
 //
 export function createWebSocketServer(
     httpServer: HttpServer
 ): WebSocketServer {
 
     // --------------------------------------------------------
-    // CREAR WEBSOCKET SERVER
+    // 1. CREAR WEBSOCKET SERVER
     // --------------------------------------------------------
 
-    const webSocketServer = new WebSocketServer({
-        server: httpServer,
-        path: "/ws"
-    });
+    const webSocketServer =
+        new WebSocketServer({
+            server: httpServer,
+            path: "/ws"
+        });
+
+
+    // ========================================================
+    // HEARTBEAT GLOBAL
+    // ========================================================
+    //
+    // Solo necesitamos UN temporizador para todo el servidor.
+    //
+    // No creamos un setInterval por cliente.
+    //
+    // Cada ciclo recorre:
+    //
+    // webSocketServer.clients
+    //
+    // que contiene los WebSocket actualmente conectados.
+    //
+
+    const heartbeatInterval =
+        setInterval(
+            () => {
+
+                for (
+                    const socket
+                    of webSocketServer.clients
+                ) {
+
+                    // ----------------------------------------
+                    // SOCKET QUE YA NO ESTÁ OPEN
+                    // ----------------------------------------
+                    //
+                    // Si ya está cerrando o cerrado, no
+                    // intentamos enviarle ningún PING.
+                    //
+
+                    if (
+                        socket.readyState !==
+                        socket.OPEN
+                    ) {
+
+                        continue;
+                    }
+
+
+                    // ----------------------------------------
+                    // NO RESPONDIÓ AL PING ANTERIOR
+                    // ----------------------------------------
+                    //
+                    // En el ciclo anterior marcamos:
+                    //
+                    // socketAlive = false
+                    //
+                    // y enviamos PING.
+                    //
+                    // Si continúa false significa que desde
+                    // entonces no hemos recibido PONG.
+                    //
+
+                    if (
+                        socketAlive.get(socket) ===
+                        false
+                    ) {
+
+                        console.warn(
+                            "WebSocket heartbeat failed. Terminating unresponsive connection."
+                        );
+
+
+                        // terminate() destruye inmediatamente
+                        // la conexión.
+                        //
+                        // Después se ejecutará nuestro evento:
+                        //
+                        // socket.on("close")
+                        //
+                        // y allí limpiaremos registry y
+                        // challenges pendientes.
+                        //
+                        socket.terminate();
+
+                        continue;
+                    }
+
+
+                    // ----------------------------------------
+                    // PREPARAR NUEVA COMPROBACIÓN
+                    // ----------------------------------------
+                    //
+                    // Antes de mandar PING marcamos el socket
+                    // provisionalmente como no confirmado.
+                    //
+                    // Cuando llegue PONG volveremos a:
+                    //
+                    // true
+                    //
+
+                    socketAlive.set(
+                        socket,
+                        false
+                    );
+
+
+                    // ----------------------------------------
+                    // ENVIAR PING
+                    // ----------------------------------------
+
+                    socket.ping();
+                }
+            },
+            WEBSOCKET_HEARTBEAT_INTERVAL_MS
+        );
 
 
     // --------------------------------------------------------
+    // LIMPIAR INTERVALO SI CIERRA EL SERVIDOR WS
+    // --------------------------------------------------------
+    //
+    // Evita dejar vivo el setInterval si el WebSocketServer
+    // completo se detiene.
+    //
+
+    webSocketServer.on(
+        "close",
+        () => {
+
+            clearInterval(
+                heartbeatInterval
+            );
+        }
+    );
+
+
+    // ========================================================
     // NUEVA CONEXIÓN
-    // --------------------------------------------------------
+    // ========================================================
 
     webSocketServer.on(
         "connection",
@@ -73,33 +274,93 @@ export function createWebSocketServer(
 
 
             // ------------------------------------------------
+            // 2. MARCAR SOCKET COMO VIVO
+            // ------------------------------------------------
+            //
+            // Acaba de establecer una conexión correctamente,
+            // por lo que inicialmente sabemos que responde.
+            //
+
+            socketAlive.set(
+                socket,
+                true
+            );
+
+
+            // ------------------------------------------------
+            // 3. RECIBIR PONG
+            // ------------------------------------------------
+            //
+            // Cada PONG confirma que el extremo remoto sigue
+            // respondiendo.
+            //
+            // El cliente WebSocket responde automáticamente a
+            // los PING del protocolo.
+            //
+
+            socket.on(
+                "pong",
+                () => {
+
+                    socketAlive.set(
+                        socket,
+                        true
+                    );
+                }
+            );
+
+
+            // ------------------------------------------------
+            // 4. ERROR DEL SOCKET
+            // ------------------------------------------------
+            //
+            // Registramos también los errores de transporte.
+            //
+            // El evento close realizará posteriormente la
+            // limpieza del estado asociado a la Session.
+            //
+
+            socket.on(
+                "error",
+                (error) => {
+
+                    console.error(
+                        "WebSocket connection error:",
+                        error
+                    );
+                }
+            );
+
+
+            // ------------------------------------------------
             // ESTADO DE ESTA CONEXIÓN
             // ------------------------------------------------
             //
-            // Cada WebSocket mantiene su Session autenticada.
-            //
             // null:
-            //     todavía no está autenticado.
+            //     WebSocket todavía no autenticado.
             //
             // string:
-            //     contiene el sessionId validado por
-            //     CapsuleArena Server.
+            //     sessionId validado por CapsuleArena Server.
             //
-            let authenticatedSessionId: string | null =
+
+            let authenticatedSessionId:
+                string | null =
                 null;
 
 
             // ------------------------------------------------
-            // CONEXIÓN ABIERTA
+            // 5. CONFIRMAR APERTURA
             // ------------------------------------------------
             //
-            // El canal WebSocket está abierto.
+            // Esto significa únicamente:
             //
-            // IMPORTANTE:
+            // WebSocket conectado.
             //
-            // esto todavía NO significa que el cliente
-            // esté autenticado.
+            // Todavía NO significa:
             //
+            // Session autenticada.
+            //
+
             socket.send(
                 JSON.stringify({
                     type: "connected"
@@ -107,9 +368,9 @@ export function createWebSocketServer(
             );
 
 
-            // ------------------------------------------------
+            // =================================================
             // MENSAJES DEL CLIENTE
-            // ------------------------------------------------
+            // =================================================
 
             socket.on(
                 "message",
@@ -118,7 +379,7 @@ export function createWebSocketServer(
                     try {
 
                         // ------------------------------------
-                        // 1. CONVERTIR MENSAJE A TEXTO
+                        // 6. CONVERTIR MENSAJE A TEXTO
                         // ------------------------------------
 
                         const text =
@@ -126,11 +387,11 @@ export function createWebSocketServer(
 
 
                         // ------------------------------------
-                        // 2. INTERPRETAR JSON
+                        // 7. INTERPRETAR JSON
                         // ------------------------------------
                         //
-                        // No confiamos todavía en la estructura
-                        // recibida desde el cliente.
+                        // No confiamos todavía en la
+                        // estructura recibida.
                         //
 
                         const message: unknown =
@@ -138,7 +399,7 @@ export function createWebSocketServer(
 
 
                         // ------------------------------------
-                        // 3. VALIDAR ESTRUCTURA BÁSICA
+                        // 8. VALIDAR ESTRUCTURA BÁSICA
                         // ------------------------------------
 
                         if (
@@ -149,7 +410,8 @@ export function createWebSocketServer(
                             socket.send(
                                 JSON.stringify({
                                     type: "error",
-                                    error: "INVALID_MESSAGE"
+                                    error:
+                                        "INVALID_MESSAGE"
                                 })
                             );
 
@@ -157,13 +419,11 @@ export function createWebSocketServer(
                         }
 
 
-                        // Convertimos el objeto desconocido en
-                        // una estructura que nos permita
-                        // inspeccionar sus propiedades.
+                        // Permitimos inspeccionar propiedades,
+                        // pero sus valores continúan siendo
+                        // unknown hasta validarlos.
                         //
-                        // Los valores continúan siendo unknown
-                        // y deben validarse individualmente.
-                        //
+
                         const parsedMessage =
                             message as Record<
                                 string,
@@ -175,20 +435,19 @@ export function createWebSocketServer(
                         // AUTH
                         // ====================================================
                         //
-                        // Primer mensaje operativo esperado:
-                        //
                         // {
                         //     "type": "auth",
                         //     "token": "..."
                         // }
                         //
+
                         if (
                             parsedMessage.type ===
                             "auth"
                         ) {
 
                             // --------------------------------
-                            // 4. EVITAR DOBLE AUTENTICACIÓN
+                            // 9. EVITAR DOBLE AUTENTICACIÓN
                             // --------------------------------
 
                             if (
@@ -209,7 +468,7 @@ export function createWebSocketServer(
 
 
                             // --------------------------------
-                            // 5. VALIDAR TOKEN
+                            // 10. VALIDAR TOKEN
                             // --------------------------------
 
                             if (
@@ -220,7 +479,8 @@ export function createWebSocketServer(
                                 socket.send(
                                     JSON.stringify({
                                         type: "auth_error",
-                                        error: "UNAUTHORIZED"
+                                        error:
+                                            "UNAUTHORIZED"
                                     })
                                 );
 
@@ -229,11 +489,11 @@ export function createWebSocketServer(
 
 
                             // --------------------------------
-                            // 6. VALIDAR SESSION
+                            // 11. VALIDAR SESSION
                             // --------------------------------
                             //
-                            // Se reutiliza exactamente el mismo
-                            // servicio utilizado por HTTP.
+                            // Se reutiliza el mismo servicio
+                            // utilizado por HTTP.
                             //
 
                             const authContext =
@@ -243,7 +503,7 @@ export function createWebSocketServer(
 
 
                             // --------------------------------
-                            // 7. SESSION INVÁLIDA
+                            // 12. SESSION INVÁLIDA
                             // --------------------------------
 
                             if (!authContext) {
@@ -251,7 +511,8 @@ export function createWebSocketServer(
                                 socket.send(
                                     JSON.stringify({
                                         type: "auth_error",
-                                        error: "UNAUTHORIZED"
+                                        error:
+                                            "UNAUTHORIZED"
                                     })
                                 );
 
@@ -260,21 +521,18 @@ export function createWebSocketServer(
 
 
                             // --------------------------------
-                            // 8. WEBSOCKET AUTENTICADO
+                            // 13. WEBSOCKET AUTENTICADO
                             // --------------------------------
 
                             authenticatedSessionId =
                                 authContext.sessionId;
 
 
-                            // Registramos globalmente:
+                            // Registrar globalmente:
                             //
                             // sessionId → WebSocket
                             //
-                            // Esto permitirá posteriormente
-                            // localizar a Session A cuando
-                            // aparezca un login B.
-                            //
+
                             registerWebSocketConnection(
                                 authenticatedSessionId,
                                 socket
@@ -287,7 +545,7 @@ export function createWebSocketServer(
 
 
                             // --------------------------------
-                            // 9. CONFIRMAR AUTENTICACIÓN
+                            // 14. CONFIRMAR AUTENTICACIÓN
                             // --------------------------------
 
                             socket.send(
@@ -304,16 +562,6 @@ export function createWebSocketServer(
                         // SESSION CHALLENGE RESPONSE
                         // ====================================================
                         //
-                        // Session A puede recibir:
-                        //
-                        // {
-                        //     "type": "session_challenge",
-                        //     "challengeId": "...",
-                        //     ...
-                        // }
-                        //
-                        // y responder:
-                        //
                         // {
                         //     "type":
                         //         "session_challenge_response",
@@ -321,25 +569,18 @@ export function createWebSocketServer(
                         //     "challengeId": "...",
                         //
                         //     "decision":
-                        //         "accept"
+                        //         "accept" | "deny"
                         // }
                         //
-                        // o:
-                        //
-                        // decision = "deny"
-                        //
+
                         if (
                             parsedMessage.type ===
                             "session_challenge_response"
                         ) {
 
                             // --------------------------------
-                            // 10. DEBE ESTAR AUTENTICADO
+                            // 15. REQUIERE AUTENTICACIÓN
                             // --------------------------------
-                            //
-                            // Una conexión anónima nunca puede
-                            // responder a un challenge.
-                            //
 
                             if (
                                 authenticatedSessionId ===
@@ -349,7 +590,8 @@ export function createWebSocketServer(
                                 socket.send(
                                     JSON.stringify({
                                         type: "error",
-                                        error: "UNAUTHORIZED"
+                                        error:
+                                            "UNAUTHORIZED"
                                     })
                                 );
 
@@ -358,7 +600,7 @@ export function createWebSocketServer(
 
 
                             // --------------------------------
-                            // 11. VALIDAR CHALLENGE ID
+                            // 16. VALIDAR CHALLENGE ID
                             // --------------------------------
 
                             if (
@@ -380,7 +622,7 @@ export function createWebSocketServer(
 
 
                             // --------------------------------
-                            // 12. VALIDAR DECISIÓN
+                            // 17. VALIDAR DECISIÓN
                             // --------------------------------
 
                             const decision =
@@ -405,20 +647,14 @@ export function createWebSocketServer(
 
 
                             // --------------------------------
-                            // 13. RESOLVER CHALLENGE
+                            // 18. RESOLVER CHALLENGE
                             // --------------------------------
                             //
-                            // MUY IMPORTANTE:
+                            // No confiamos en un sessionId
+                            // enviado por el cliente.
                             //
-                            // El sessionId NO viene enviado
-                            // por el cliente.
-                            //
-                            // Utilizamos el identificador que
-                            // el propio servidor obtuvo durante
-                            // la autenticación del WebSocket.
-                            //
-                            // De esta manera otro cliente no
-                            // puede hacerse pasar por Session A.
+                            // Utilizamos el sessionId que el
+                            // servidor obtuvo durante auth.
                             //
 
                             const challengeResolved =
@@ -430,16 +666,8 @@ export function createWebSocketServer(
 
 
                             // --------------------------------
-                            // 14. CHALLENGE INVÁLIDO
+                            // 19. CHALLENGE INVÁLIDO
                             // --------------------------------
-                            //
-                            // Puede significar:
-                            //
-                            // - challengeId inexistente;
-                            // - challenge ya resuelto;
-                            // - challenge perteneciente a otra
-                            //   Session.
-                            //
 
                             if (!challengeResolved) {
 
@@ -456,7 +684,7 @@ export function createWebSocketServer(
 
 
                             // --------------------------------
-                            // 15. CHALLENGE RESUELTO
+                            // 20. CHALLENGE RESUELTO
                             // --------------------------------
 
                             console.log(
@@ -494,7 +722,8 @@ export function createWebSocketServer(
                         socket.send(
                             JSON.stringify({
                                 type: "error",
-                                error: "INVALID_MESSAGE"
+                                error:
+                                    "INVALID_MESSAGE"
                             })
                         );
                     }
@@ -502,47 +731,65 @@ export function createWebSocketServer(
             );
 
 
-            // ------------------------------------------------
+            // =================================================
             // DESCONEXIÓN
-            // ------------------------------------------------
+            // =================================================
 
             socket.on(
                 "close",
                 () => {
 
+                    // ----------------------------------------
+                    // 21. WEBSOCKET AUTENTICADO
+                    // ----------------------------------------
+
                     if (
-                           authenticatedSessionId !==
-                                null
-                        ) {
+                        authenticatedSessionId !==
+                        null
+                    ) {
 
-                   // Primero eliminamos el WebSocket del registry.
-                   //
-                   // A partir de este instante la Session ya no puede
-                   // considerarse LIVE.
-                   removeWebSocketConnection(
-                   authenticatedSessionId,
-                   socket
-                   );
+                        // Primero eliminamos la conexión del
+                        // registry.
+                        //
+                        // Desde este instante ya no puede
+                        // considerarse LIVE.
+                        //
+
+                        removeWebSocketConnection(
+                            authenticatedSessionId,
+                            socket
+                        );
 
 
-                    // Si esta Session tenía un challenge pendiente,
-                    // lo resolvemos como:
-                    //
-                    // disconnected
-                    //
-                    // Esto permitirá que el login B continúe aplicando
-                    // nuestra regla:
-                    //
-                    // A sin WebSocket → zombie → revocar A → permitir B.
-                    notifySessionDisconnected(
-                    authenticatedSessionId
-                    );
+                        // Si existía un challenge pendiente
+                        // para esta Session:
+                        //
+                        // resultado = disconnected
+                        //
+                        // El login B podrá revocar A como
+                        // zombie y continuar.
+                        //
 
+                        notifySessionDisconnected(
+                            authenticatedSessionId
+                        );
+
+
+                        console.log(
+                            `Authenticated WebSocket disconnected for session ${authenticatedSessionId}.`
+                        );
+
+                        return;
+                    }
+
+
+                    // ----------------------------------------
+                    // 22. WEBSOCKET NO AUTENTICADO
+                    // ----------------------------------------
 
                     console.log(
-                    `Authenticated WebSocket disconnected for session ${authenticatedSessionId}.`
+                        "Unauthenticated WebSocket client disconnected."
                     );
-                    }
                 }
             );
         }
