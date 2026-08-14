@@ -56,6 +56,8 @@ model User {
   // activas, expiradas o revocadas.
   sessions Session[]
 
+  hostedRooms Room[]
+
   // La tabla física en PostgreSQL se llamará "users".
   @@map("users")
 }
@@ -114,4 +116,41 @@ model Session {
   @@index([userId])
   // Nombre físico de la tabla PostgreSQL.
   @@map("sessions")
+}
+
+// ------------------------------------------------------------
+// ROOM
+// ------------------------------------------------------------
+//
+// Metadatos de una sala online. El gameplay sigue en el
+// Host jugador (Netcode); aquí solo se publica cómo unirse.
+//
+model Room {
+  id String @id @default(uuid()) @db.Uuid
+
+  hostUserId String @map("host_user_id") @db.Uuid
+
+  name String
+
+  // 2 = 1v1, 4 = 2v2
+  maxPlayers Int @map("max_players")
+
+  currentPlayers Int @default(1) @map("current_players")
+
+  // NULL = sala abierta (sin contraseña).
+  passwordHash String? @map("password_hash")
+
+  hostAddress String @map("host_address")
+  hostPort Int @map("host_port")
+
+  // waiting | in_progress | closed
+  status String @default("waiting")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  lastHeartbeatAt DateTime @default(now()) @map("last_heartbeat_at")
+
+  host User @relation(fields: [hostUserId], references: [id], onDelete: Cascade)
+
+  @@index([status, lastHeartbeatAt])
+  @@map("rooms")
 }
