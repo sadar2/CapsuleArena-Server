@@ -38,6 +38,12 @@ model User {
   // Nombre público del jugador dentro de CapsuleArena.
   displayName String @unique @map("display_name")
 
+  // Armario: slot activo + 4 modelId (capsule_default / red / blue / green).
+  //
+  // JSON, no tabla aparte: en esta fase el jugador solo elige
+  // qué cápsula está activa; los 4 modelos de starter son fijos.
+  capsulesJson Json @default("{\"activeSlotIndex\":0,\"slots\":[{\"slotIndex\":0,\"modelId\":\"capsule_default\"},{\"slotIndex\":1,\"modelId\":\"capsule_red\"},{\"slotIndex\":2,\"modelId\":\"capsule_blue\"},{\"slotIndex\":3,\"modelId\":\"capsule_green\"}]}") @map("capsules_json")
+
   // Fecha de creación de la cuenta.
   createdAt DateTime @default(now()) @map("created_at")
 
