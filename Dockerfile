@@ -36,6 +36,16 @@
 
 FROM node:24-bookworm-slim AS build
 
+# Prisma necesita OpenSSL dentro de la imagen para detectar
+# correctamente la librería criptográfica disponible.
+#
+# --no-install-recommends evita instalar paquetes innecesarios.
+# Después eliminamos la caché de APT para no aumentar
+# innecesariamente el tamaño de la imagen.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openssl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 
