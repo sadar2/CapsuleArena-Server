@@ -2,6 +2,10 @@
 # Docker instalará las suyas propias.
 node_modules/
 
+# Cliente Prisma generado en el host (puede estar desactualizado).
+# Docker ejecuta `prisma generate` durante el build.
+src/generated/
+
 # Build local.
 # Docker generará su propio dist/.
 dist/

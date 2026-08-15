@@ -35,9 +35,9 @@ import {
 } from "../lib/capsules.js";
 
 
-// ============================================================
+// ------------------------------------------------------------
 // CONFIGURACIÓN DE BCRYPT
-// ============================================================
+// ------------------------------------------------------------
 //
 // bcrypt utiliza un "cost factor" o número de rondas.
 //
@@ -45,14 +45,14 @@ import {
 // - más costoso resulta generar el hash;
 // - más costoso resulta probar contraseñas por fuerza bruta.
 //
-// Para CapsuleArena utilizamos 10 rondas.
+// Para esta fase utilizaremos 10 rondas.
 //
 const BCRYPT_ROUNDS = 10;
 
 
-// ============================================================
+// ------------------------------------------------------------
 // CONFIGURACIÓN DE SESIONES
-// ============================================================
+// ------------------------------------------------------------
 //
 // 32 bytes aleatorios = 256 bits de entropía.
 //
@@ -62,49 +62,27 @@ const BCRYPT_ROUNDS = 10;
 const SESSION_TOKEN_BYTES = 32;
 
 
-// ------------------------------------------------------------
-// DURACIÓN DE LA SESSION
-// ------------------------------------------------------------
+// Duración de una Session: 7 días.
 //
-// Una Session válida puede reutilizarse durante 7 días.
-//
-// Esto permite que el jugador pueda volver a abrir
-// CapsuleArena sin introducir email y contraseña cada vez.
-//
-// IMPORTANTE:
-//
-// Esta duración NO determina cuándo una Session se considera
-// zombie.
-//
-// La detección de sesiones zombie depende de:
-//
-// - presencia del WebSocket;
-// - periodo de gracia CONNECTING;
-// - heartbeat ping/pong.
-//
-// Por tanto:
-//
-// expiresAt = 7 días
-//
-// NO significa:
-//
-// "esperar 7 días para detectar un zombie".
-//
-// Las sesiones zombie se detectan mucho antes mediante
-// session-presence.service.ts.
-//
-const SESSION_DURATION_DAYS = 7;
+const SESSION_DURATION_MINUTES = 7 * 24 * 60;
 
 
 // ============================================================
 // ERRORES DE REGISTRO
 // ============================================================
+
+// ------------------------------------------------------------
+// REGISTER CONFLICT ERROR
+// ------------------------------------------------------------
 //
-// Permite distinguir los conflictos posibles:
+// Permite distinguir:
 //
-// EMAIL_ALREADY_EXISTS
+// - email ya utilizado;
+// - displayName ya utilizado.
 //
-// DISPLAY_NAME_ALREADY_EXISTS
+// El controller traducirá estos errores a:
+//
+// HTTP 409 Conflict
 //
 export class RegisterConflictError extends Error {
 
@@ -113,7 +91,6 @@ export class RegisterConflictError extends Error {
             | "EMAIL_ALREADY_EXISTS"
             | "DISPLAY_NAME_ALREADY_EXISTS"
     ) {
-
         super(code);
 
         this.name = "RegisterConflictError";
@@ -122,15 +99,19 @@ export class RegisterConflictError extends Error {
 
 
 // ============================================================
-// ERROR DE CREDENCIALES
+// ERRORES DE LOGIN
 // ============================================================
+
+// ------------------------------------------------------------
+// INVALID CREDENTIALS ERROR
+// ------------------------------------------------------------
 //
 // No diferenciamos públicamente entre:
 //
 // - email inexistente;
 // - contraseña incorrecta.
 //
-// Ambos producen:
+// Ambos casos producen:
 //
 // INVALID_CREDENTIALS
 //
@@ -139,61 +120,82 @@ export class RegisterConflictError extends Error {
 export class InvalidCredentialsError extends Error {
 
     constructor() {
+        super("INVALID_CREDENTIALS");
 
-        super(
-            "INVALID_CREDENTIALS"
-        );
-
-        this.name =
-            "InvalidCredentialsError";
+        this.name = "InvalidCredentialsError";
     }
 }
 
 
-// ============================================================
-// ERROR DE SESSION CONNECTING
-// ============================================================
+// ------------------------------------------------------------
+// EXISTING SESSION ERROR
+// ------------------------------------------------------------
 //
-// Después de crear una Session existe un pequeño periodo
-// de gracia para que el cliente pueda abrir y autenticar
-// su WebSocket.
+// Se utiliza cuando existe una Session recién creada que
+// todavía está dentro del periodo de gracia para abrir su
+// WebSocket.
 //
-// Durante ese intervalo otro login no debe considerar
-// todavía esa Session como zombie.
+// No podemos tratarla todavía como zombie.
+//
+// Tampoco lanzamos todavía un challenge porque esa Session
+// todavía podría estar completando su proceso normal:
+//
+// POST /auth/login
+//        ↓
+// Session creada
+//        ↓
+// cliente recibe token
+//        ↓
+// cliente abre WebSocket
 //
 export class ExistingSessionError extends Error {
 
     constructor(
         public readonly code:
-            | "SESSION_CONNECTING"
+            "SESSION_CONNECTING"
     ) {
-
         super(code);
 
-        this.name =
-            "ExistingSessionError";
+        this.name = "ExistingSessionError";
     }
 }
 
 
-// ============================================================
-// ERRORES DE SUSTITUCIÓN DE SESIÓN
-// ============================================================
+// ------------------------------------------------------------
+// SESSION REPLACEMENT ERROR
+// ------------------------------------------------------------
 //
-// Se producen cuando ya existe una Session LIVE y otro
-// cliente intenta iniciar sesión con la misma cuenta.
+// Las credenciales del nuevo login B son correctas,
+// pero no se puede completar la sustitución de Session A.
 //
 // Casos:
 //
 // SESSION_REPLACEMENT_DENIED
-//     El cliente A rechaza el nuevo login.
 //
-// SESSION_REPLACEMENT_TIMEOUT
-//     A sigue conectado pero no responde al challenge
-//     dentro de los 20 segundos.
+//     Session A ha rechazado expresamente que B la sustituya.
 //
 // SESSION_REPLACEMENT_IN_PROGRESS
-//     Ya existe otro login esperando una respuesta de A.
+//
+//     Ya existe otro challenge pendiente contra Session A.
+//
+// ------------------------------------------------------------
+// SESSION REPLACEMENT ERROR
+// ------------------------------------------------------------
+//
+// Las credenciales del nuevo login B son correctas,
+// pero no se puede completar la sustitución de Session A.
+//
+// Casos:
+//
+// SESSION_REPLACEMENT_DENIED
+//     A ha rechazado expresamente la sustitución.
+//
+// SESSION_REPLACEMENT_TIMEOUT
+//     A continúa conectada pero no ha respondido
+//     dentro de los 20 segundos disponibles.
+//
+// SESSION_REPLACEMENT_IN_PROGRESS
+//     Ya existe otro challenge pendiente contra A.
 //
 export class SessionReplacementError extends Error {
 
@@ -203,11 +205,9 @@ export class SessionReplacementError extends Error {
             | "SESSION_REPLACEMENT_TIMEOUT"
             | "SESSION_REPLACEMENT_IN_PROGRESS"
     ) {
-
         super(code);
 
-        this.name =
-            "SessionReplacementError";
+        this.name = "SessionReplacementError";
     }
 }
 
@@ -216,19 +216,15 @@ export class SessionReplacementError extends Error {
 // REGISTER USER
 // ============================================================
 //
-// Recibe unos datos que ya han sido validados mediante Zod.
+// Recibe datos que YA han sido validados por registerSchema.
 //
 // Flujo:
 //
 // 1. Comprobar email.
 // 2. Comprobar displayName.
 // 3. Generar hash bcrypt.
-// 4. Crear User.
+// 4. Crear User mediante Prisma.
 // 5. Devolver únicamente datos públicos.
-//
-// El armario de cápsulas NO necesita inicializarse aquí
-// explícitamente porque Prisma/PostgreSQL tiene definido
-// el valor por defecto de capsulesJson.
 //
 export async function registerUser(
     input: RegisterInput
@@ -240,7 +236,6 @@ export async function registerUser(
 
     const existingEmail =
         await prisma.user.findUnique({
-
             where: {
                 email: input.email
             }
@@ -260,11 +255,9 @@ export async function registerUser(
     // --------------------------------------------------------
 
     const existingDisplayName =
-        await prisma.user.findUnique({
-
+        await prisma.profile.findUnique({
             where: {
-                displayName:
-                    input.displayName
+                displayName: input.displayName
             }
         });
 
@@ -278,14 +271,13 @@ export async function registerUser(
 
 
     // --------------------------------------------------------
-    // 3. HASH DE CONTRASEÑA
+    // 3. HASH DE LA CONTRASEÑA
     // --------------------------------------------------------
     //
-    // PostgreSQL nunca recibe la contraseña original.
+    // La contraseña original nunca se almacena.
     //
-    // bcrypt genera el hash que almacenamos en:
-    //
-    // users.password_hash
+    // PostgreSQL recibirá solamente el hash generado por
+    // bcrypt.
     //
 
     const passwordHash =
@@ -296,41 +288,52 @@ export async function registerUser(
 
 
     // --------------------------------------------------------
-    // 4. CREAR USUARIO
+    // 4. CREAR USER + PROFILE + PERSONAL DATA
     // --------------------------------------------------------
 
     const user =
         await prisma.user.create({
 
             data: {
-
-                email:
-                    input.email,
-
+                email: input.email,
                 passwordHash,
-
-                displayName:
-                    input.displayName
+                profile: {
+                    create: {
+                        displayName: input.displayName
+                    }
+                },
+                personalData: {
+                    create: {
+                        continent: "europe"
+                    }
+                }
             },
 
+            // No permitimos que passwordHash salga del
+            // servicio.
             select: {
-
                 id: true,
-
                 email: true,
-
-                displayName: true,
-
-                createdAt: true
+                createdAt: true,
+                profile: {
+                    select: {
+                        displayName: true
+                    }
+                }
             }
         });
 
 
     // --------------------------------------------------------
-    // 5. RESULTADO
+    // 5. DEVOLVER USER PÚBLICO
     // --------------------------------------------------------
 
-    return user;
+    return {
+        id: user.id,
+        email: user.email,
+        displayName: user.profile!.displayName,
+        createdAt: user.createdAt
+    };
 }
 
 
@@ -338,26 +341,29 @@ export async function registerUser(
 // LOGIN USER
 // ============================================================
 //
-// Flujo completo:
+// Flujo completo actual:
 //
-// credenciales
-//      ↓
-// comprobar User + bcrypt
-//      ↓
-// consultar presencia de sesiones
-//      ↓
-// revocar zombies
-//      ↓
-// CONNECTING → bloquear
-//      ↓
-// LIVE → session challenge
-//      ↓
-// accept / deny / timeout / disconnected
-//      ↓
-// crear nueva Session
-//      ↓
-// devolver:
-// User + token + expiresAt + capsules
+// 1. Buscar User.
+// 2. Comprobar contraseña.
+// 3. Consultar Sessions válidas.
+// 4. Clasificar LIVE / CONNECTING / ZOMBIE.
+// 5. Revocar zombies.
+// 6. Proteger Sessions CONNECTING.
+// 7. Si existe Session LIVE:
+//      - enviar challenge;
+//      - esperar ACCEPT / DENY.
+// 8. Si ACCEPT:
+//      - revocar A;
+//      - enviar session_replaced;
+//      - cerrar WebSocket A.
+// 9. Si DENY:
+//      - rechazar login B.
+// 10. Crear token de B.
+// 11. Guardar SHA-256(token).
+// 12. Crear Session B.
+// 13. Devolver login.
+//
+// El timeout del challenge se añadirá en 8.2.7.
 //
 export async function loginUser(
     input: LoginInput
@@ -367,34 +373,30 @@ export async function loginUser(
     // 1. BUSCAR USUARIO
     // --------------------------------------------------------
     //
-    // passwordHash solamente se recupera internamente
-    // para comprobar la contraseña.
+    // Recuperamos passwordHash porque necesitamos validar
+    // la contraseña.
     //
-    // capsulesJson se recupera porque Unity necesita recibir
-    // también el armario asociado a la cuenta.
+    // passwordHash nunca saldrá de este servicio.
     //
 
     const user =
         await prisma.user.findUnique({
 
             where: {
-                email:
-                    input.email
+                email: input.email
             },
 
             select: {
-
                 id: true,
-
                 email: true,
-
-                displayName: true,
-
                 createdAt: true,
-
                 passwordHash: true,
-
-                capsulesJson: true
+                profile: {
+                    select: {
+                        displayName: true,
+                        capsulesJson: true
+                    }
+                }
             }
         });
 
@@ -420,24 +422,36 @@ export async function loginUser(
         );
 
 
+    // --------------------------------------------------------
+    // 4. CONTRASEÑA INCORRECTA
+    // --------------------------------------------------------
+
     if (!passwordMatches) {
 
         throw new InvalidCredentialsError();
     }
 
 
+    // ========================================================
+    // CONTROL DE SESIÓN ÚNICA
+    // ========================================================
+
     // --------------------------------------------------------
-    // 4. CONSULTAR SESIONES DEL USUARIO
+    // 5. ANALIZAR SESIONES EXISTENTES
     // --------------------------------------------------------
     //
-    // A partir de las Sessions válidas almacenadas en BD
-    // y de los WebSockets registrados en memoria obtenemos:
+    // Obtenemos tres grupos:
     //
     // liveSessions
+    //     Session válida + WebSocket OPEN.
     //
     // connectingSessions
+    //     Session válida recién creada, todavía dentro del
+    //     periodo de gracia para conectar WebSocket.
     //
     // zombieSessions
+    //     Session válida en PostgreSQL pero sin WebSocket
+    //     después del periodo de gracia.
     //
 
     const sessionPresence =
@@ -447,57 +461,47 @@ export async function loginUser(
 
 
     // --------------------------------------------------------
-    // 5. REVOCAR ZOMBIES
+    // 6. REVOCAR SESIONES ZOMBIE
     // --------------------------------------------------------
     //
-    // Una zombie todavía puede estar dentro de expiresAt,
-    // pero ya no tiene WebSocket y ha superado la gracia
-    // CONNECTING.
+    // No eliminamos sus filas.
     //
-    // Conservamos la fila como historial y establecemos
-    // revokedAt.
+    // Simplemente:
+    //
+    // revokedAt = ahora
+    //
+    // conservando así el historial.
     //
 
     const zombieSessionIds =
-        sessionPresence
-            .zombieSessions
-            .map(
-                (session) =>
-                    session.id
-            );
-
-
-    if (
-        zombieSessionIds.length > 0
-    ) {
-
-        await revokeSessions(
-            zombieSessionIds
+        sessionPresence.zombieSessions.map(
+            (session) => session.id
         );
-    }
+
+
+    await revokeSessions(
+        zombieSessionIds
+    );
 
 
     // --------------------------------------------------------
-    // 6. SESSION CONNECTING
+    // 7. SESSION CONNECTING
     // --------------------------------------------------------
     //
-    // Una Session recién creada todavía dispone de unos
-    // segundos para abrir su WebSocket.
+    // Una Session recién creada todavía puede encontrarse
+    // completando:
     //
-    // No podemos sustituirla automáticamente porque podría
-    // tratarse simplemente de la carrera normal:
+    // login HTTP
+    //    ↓
+    // recibir token
+    //    ↓
+    // abrir WebSocket
     //
-    // POST /auth/login
-    //       ↓
-    // HTTP 200
-    //       ↓
-    // Unity abre WebSocket
+    // No debemos revocarla ni sustituirla todavía.
     //
 
     if (
-        sessionPresence
-            .connectingSessions
-            .length > 0
+        sessionPresence.connectingSessions.length > 0
     ) {
 
         throw new ExistingSessionError(
@@ -507,199 +511,190 @@ export async function loginUser(
 
 
     // --------------------------------------------------------
-    // 7. SESSION LIVE
+    // 8. SESSION LIVE EXISTENTE
     // --------------------------------------------------------
     //
-    // Si existe una Session realmente conectada por
-    // WebSocket debemos preguntarle si permite el nuevo login.
+    // Si existe una Session realmente conectada, dejamos de
+    // utilizar el antiguo:
     //
-    // Actualmente CapsuleArena mantiene una única sesión
-    // efectiva por usuario, por lo que utilizamos la primera
-    // Session LIVE.
+    // SESSION_ALREADY_ACTIVE
+    //
+    // y comenzamos el protocolo real de challenge.
     //
 
-    const liveSession =
-        sessionPresence
-            .liveSessions[0];
+    if (
+        sessionPresence.liveSessions.length > 0
+    ) {
+
+        // Las Sessions se recuperan ordenadas por createdAt
+        // descendente.
+        //
+        // En el funcionamiento normal de sesión única debe
+        // existir una única Session LIVE.
+        //
+        const liveSession =
+            sessionPresence.liveSessions[0];
 
 
-    if (liveSession) {
+        // Protección adicional para TypeScript y frente a
+        // estados inesperados.
+        //
+        if (!liveSession) {
+
+            throw new Error(
+                "LIVE_SESSION_NOT_FOUND"
+            );
+        }
+
 
         try {
 
             // ------------------------------------------------
-            // ENVIAR CHALLENGE
+            // 9. ENVIAR CHALLENGE A SESSION A
             // ------------------------------------------------
             //
-            // Esta Promise queda esperando hasta recibir:
+            // requestSessionChallenge() devuelve una Promise.
             //
-            // accept
-            // deny
-            // timeout
-            // disconnected
+            // Este await mantiene esperando únicamente esta
+            // petición HTTP de login B.
             //
-
-            const challengeResult =
-                await requestSessionChallenge(
-                    liveSession.id
-                );
-
-
-            // ------------------------------------------------
-            // DENY
-            // ------------------------------------------------
-            //
-            // A conserva su Session.
-            //
-            // El nuevo login B recibe HTTP 409.
+            // El proceso Node NO se bloquea y puede continuar
+            // atendiendo otras peticiones.
             //
 
-            if (
-                challengeResult ===
-                "deny"
-            ) {
-
-                throw new SessionReplacementError(
-                    "SESSION_REPLACEMENT_DENIED"
-                );
-            }
-
-
-            // ------------------------------------------------
-            // TIMEOUT
-            // ------------------------------------------------
-            //
-            // A sigue teniendo WebSocket activo pero no ha
-            // contestado dentro del tiempo permitido.
-            //
-            // Conservamos A.
-            //
-
-            if (
-                challengeResult ===
-                "timeout"
-            ) {
-
-                throw new SessionReplacementError(
-                    "SESSION_REPLACEMENT_TIMEOUT"
-                );
-            }
+           // ------------------------------------------------
+// 9. ENVIAR CHALLENGE A SESSION A
+// ------------------------------------------------
+//
+// Este await puede devolver:
+//
+// accept
+// deny
+// timeout
+// disconnected
+//
+const result =
+    await requestSessionChallenge(
+        liveSession.id
+    );
 
 
-            // ------------------------------------------------
-            // DISCONNECTED
-            // ------------------------------------------------
-            //
-            // A ha desaparecido mientras B estaba esperando.
-            //
-            // La Session antigua deja de ser válida y B
-            // puede continuar.
-            //
+// ------------------------------------------------
+// 10. A DENIEGA LA SUSTITUCIÓN
+// ------------------------------------------------
+//
+// A permanece completamente válida.
+//
+// Session B NO se crea.
+//
+if (
+    result === "deny"
+) {
 
-            if (
-                challengeResult ===
-                "disconnected"
-            ) {
-
-                await revokeSessions([
-                    liveSession.id
-                ]);
-            }
+    throw new SessionReplacementError(
+        "SESSION_REPLACEMENT_DENIED"
+    );
+}
 
 
-            // ------------------------------------------------
-            // ACCEPT
-            // ------------------------------------------------
-            //
-            // A permite expresamente que B entre.
-            //
-            // Orden:
-            //
-            // 1. revocar Session A;
-            // 2. avisar mediante session_replaced;
-            // 3. cerrar WebSocket A;
-            // 4. continuar creando Session B.
-            //
+// ------------------------------------------------
+// 11. A NO RESPONDE EN 20 SEGUNDOS
+// ------------------------------------------------
+//
+// A sigue teniendo un WebSocket conectado.
+//
+// Nuestra política es:
+//
+// - conservar A;
+// - no crear B;
+// - devolver HTTP 409.
+//
+if (
+    result === "timeout"
+) {
 
-            if (
-                challengeResult ===
-                "accept"
-            ) {
-
-                await revokeSessions([
-                    liveSession.id
-                ]);
+    throw new SessionReplacementError(
+        "SESSION_REPLACEMENT_TIMEOUT"
+    );
+}
 
 
-                disconnectReplacedSession(
-                    liveSession.id
-                );
-            }
+// ------------------------------------------------
+// 12. A SE DESCONECTA DURANTE EL CHALLENGE
+// ------------------------------------------------
+//
+// Si A pierde/cierra su WebSocket mientras B está
+// esperando:
+//
+// - consideramos A zombie;
+// - revocamos su Session;
+// - permitimos continuar el login B.
+//
+// No llamamos a disconnectReplacedSession()
+// porque su WebSocket ya está cerrado.
+//
+if (
+    result === "disconnected"
+) {
+
+    await revokeSessions([
+        liveSession.id
+    ]);
+}
+
+
+// ------------------------------------------------
+// 13. A ACEPTA LA SUSTITUCIÓN
+// ------------------------------------------------
+//
+// Aquí sí hacemos sustitución explícita:
+//
+// - revocar Session A;
+// - enviar session_replaced;
+// - cerrar WebSocket A.
+//
+if (
+    result === "accept"
+) {
+
+    await revokeSessions([
+        liveSession.id
+    ]);
+
+
+    disconnectReplacedSession(
+        liveSession.id
+    );
+}
+
+
+// Después de "accept" o "disconnected" NO hacemos return.
+//
+// El método continúa y crea la nueva Session B.
         }
         catch (error) {
 
             // ------------------------------------------------
-            // ERROR DE NEGOCIO YA RESUELTO
+            // 13. SOCKET DESAPARECE ANTES DEL CHALLENGE
             // ------------------------------------------------
             //
-            // Si nosotros mismos hemos generado DENIED o
-            // TIMEOUT debemos propagarlo al controller.
+            // Carrera posible:
             //
-
-            if (
-                error instanceof
-                SessionReplacementError
-            ) {
-
-                throw error;
-            }
-
-
-            // ------------------------------------------------
-            // YA EXISTE UN CHALLENGE
-            // ------------------------------------------------
-            //
-            // Ejemplo:
-            //
-            // B ya espera respuesta de A.
-            //
-            // C intenta iniciar sesión.
-            //
-            // C recibe:
-            //
-            // SESSION_REPLACEMENT_IN_PROGRESS
-            //
-
-            if (
-                error instanceof
-                SessionChallengeAlreadyPendingError
-            ) {
-
-                throw new SessionReplacementError(
-                    "SESSION_REPLACEMENT_IN_PROGRESS"
-                );
-            }
-
-
-            // ------------------------------------------------
-            // WEBSOCKET YA NO DISPONIBLE
-            // ------------------------------------------------
-            //
-            // Existe una pequeña carrera posible:
-            //
-            // getUserSessionPresence()
-            //      ↓
-            // A parece LIVE
-            //      ↓
-            // A se desconecta
-            //      ↓
+            // Session A aparece LIVE
+            //        ↓
+            // A desconecta
+            //        ↓
             // intentamos enviar challenge
             //
-            // En ese caso la Session A se trata como zombie:
+            // Nuestra política acordada es:
             //
+            // sin WebSocket vivo
+            //      ↓
+            // Session zombie
+            //      ↓
             // revocar A
             //      ↓
-            // permitir B
+            // permitir login B
             //
 
             if (
@@ -711,12 +706,47 @@ export async function loginUser(
                     liveSession.id
                 ]);
             }
-            else {
 
-                // Cualquier error desconocido debe propagarse.
-                //
-                // No debemos convertir errores inesperados
-                // automáticamente en una sustitución válida.
+
+            // ------------------------------------------------
+            // 14. YA EXISTE OTRO CHALLENGE
+            // ------------------------------------------------
+            //
+            // Ejemplo:
+            //
+            // B intenta entrar
+            //      ↓
+            // challenge pendiente
+            //
+            // C intenta entrar antes de que A responda
+            //      ↓
+            // no generamos un segundo challenge.
+            //
+
+            else if (
+                error instanceof
+                SessionChallengeAlreadyPendingError
+            ) {
+
+                throw new SessionReplacementError(
+                    "SESSION_REPLACEMENT_IN_PROGRESS"
+                );
+            }
+
+
+            // ------------------------------------------------
+            // 15. OTROS ERRORES
+            // ------------------------------------------------
+            //
+            // Aquí llegará también:
+            //
+            // SESSION_REPLACEMENT_DENIED
+            //
+            // Debe subir hasta auth.controller.ts para ser
+            // traducido a HTTP 409.
+            //
+
+            else {
 
                 throw error;
             }
@@ -724,126 +754,133 @@ export async function loginUser(
     }
 
 
+    // ========================================================
+    // CREAR NUEVA SESSION
+    // ========================================================
+    //
+    // Llegamos aquí cuando:
+    //
+    // - no existía otra Session;
+    //
+    // o:
+    //
+    // - solamente había zombies y se han revocado;
+    //
+    // o:
+    //
+    // - A aceptó ser sustituida;
+    //
+    // o:
+    //
+    // - A desapareció justo antes del challenge y fue
+    //   considerada zombie.
+    //
+
+
     // --------------------------------------------------------
-    // 8. GENERAR TOKEN
+    // 16. GENERAR TOKEN REAL
     // --------------------------------------------------------
     //
-    // 32 bytes aleatorios.
+    // randomBytes(32):
     //
-    // El cliente recibe el token REAL.
+    // 256 bits de entropía.
     //
-    // PostgreSQL nunca lo almacena directamente.
+    // .toString("hex"):
+    //
+    // 64 caracteres hexadecimales.
+    //
+    // Este es el secreto que recibirá el cliente.
     //
 
     const token =
         randomBytes(
             SESSION_TOKEN_BYTES
-        ).toString(
-            "hex"
-        );
+        ).toString("hex");
 
 
     // --------------------------------------------------------
-    // 9. HASH DEL TOKEN
+    // 17. GENERAR SHA-256 DEL TOKEN
     // --------------------------------------------------------
+    //
+    // El token REAL nunca se guarda en PostgreSQL.
+    //
+    // Guardamos únicamente:
+    //
+    // SHA-256(token)
+    //
 
     const tokenHash =
-        createHash(
-            "sha256"
-        )
+        createHash("sha256")
             .update(token)
             .digest("hex");
 
 
     // --------------------------------------------------------
-    // 10. CALCULAR CADUCIDAD
+    // 18. CALCULAR CADUCIDAD
     // --------------------------------------------------------
-    //
-    // IMPORTANTE:
-    //
-    // Volvemos a nuestra política original:
-    //
-    // 7 días.
-    //
 
     const expiresAt =
         new Date();
 
 
-    expiresAt.setDate(
-        expiresAt.getDate() +
-        SESSION_DURATION_DAYS
+    expiresAt.setMinutes(
+        expiresAt.getMinutes() +
+        SESSION_DURATION_MINUTES
     );
 
 
     // --------------------------------------------------------
-    // 11. CREAR SESSION
+    // 19. CREAR SESSION B
     // --------------------------------------------------------
 
     const session =
         await prisma.session.create({
 
             data: {
-
-                userId:
-                    user.id,
-
+                userId: user.id,
                 tokenHash,
-
                 expiresAt
             },
 
             select: {
-
                 expiresAt: true
             }
         });
 
 
     // --------------------------------------------------------
-    // 12. DEVOLVER LOGIN
+    // 20. DEVOLVER LOGIN
     // --------------------------------------------------------
     //
-    // Unity recibe:
+    // El cliente recibe:
     //
-    // user
-    // token
-    // expiresAt
-    // capsules
+    // - datos públicos del User;
+    // - token REAL;
+    // - expiresAt.
     //
-    // normalizeCapsules() garantiza que el JSON almacenado
-    // se transforme al formato esperado por CapsuleArena.
+    // Nunca recibe:
+    //
+    // - passwordHash;
+    // - tokenHash.
     //
 
     return {
 
         user: {
-
-            id:
-                user.id,
-
-            email:
-                user.email,
-
-            displayName:
-                user.displayName,
-
-            createdAt:
-                user.createdAt
+            id: user.id,
+            email: user.email,
+            displayName: user.profile?.displayName ?? "",
+            createdAt: user.createdAt
         },
 
-
         token,
-
 
         expiresAt:
             session.expiresAt,
 
-
-        capsules:
-            normalizeCapsules(
-                user.capsulesJson
-            )
+        capsules: normalizeCapsules(
+            user.profile?.capsulesJson
+        )
     };
 }
 
@@ -852,31 +889,42 @@ export async function loginUser(
 // LOGOUT SESSION
 // ============================================================
 //
-// Logout NO elimina físicamente la fila.
+// Revoca una Session válida.
 //
-// Establece:
+// No eliminamos físicamente la fila.
 //
-// revokedAt = fecha actual
+// Simplemente:
 //
-// Esto conserva el historial y hace que el token deje
-// inmediatamente de ser válido.
+// revokedAt = ahora
+//
+// De esta forma:
+//
+// - el token deja de funcionar;
+// - conservamos el historial.
 //
 export async function logoutSession(
     sessionId: string
 ): Promise<void> {
 
+    // --------------------------------------------------------
+    // REVOCAR SESSION
+    // --------------------------------------------------------
+    //
+    // requireAuth ya ha comprobado previamente:
+    //
+    // - Session existente;
+// - no revocada;
+// - no expirada.
+    //
+
     await prisma.session.update({
 
         where: {
-
-            id:
-                sessionId
+            id: sessionId
         },
 
         data: {
-
-            revokedAt:
-                new Date()
+            revokedAt: new Date()
         }
     });
 }

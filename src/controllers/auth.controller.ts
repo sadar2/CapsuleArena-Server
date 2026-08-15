@@ -22,6 +22,10 @@ import {
     getCapsulesForUser
 } from "../services/profile.service.js";
 
+import {
+    getStatsForUser
+} from "../services/match.service.js";
+
 
 // ============================================================
 // REGISTER CONTROLLER
@@ -402,6 +406,11 @@ export async function meController(
             user.id
         );
 
+    const stats =
+        await getStatsForUser(
+            user.id
+        );
+
 
     // --------------------------------------------------------
     // 3. RESPUESTA
@@ -409,7 +418,8 @@ export async function meController(
 
     response.status(200).json({
         user,
-        capsules
+        capsules,
+        stats
     });
 }
 

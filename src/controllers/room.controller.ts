@@ -20,35 +20,14 @@ import {
 
 function validationFailed(
     response: Response,
-    issues: {
-        path: PropertyKey[];
-        message: string;
-    }[]
+    issues: ReadonlyArray<{ path: readonly PropertyKey[]; message: string }>
 ): void {
-
     response.status(400).json({
-
         error: "VALIDATION_ERROR",
-
-        details: issues.map(
-            (issue) => ({
-
-                // Zod 4 define path como PropertyKey[].
-                //
-                // PropertyKey puede ser:
-                // string | number | symbol
-                //
-                // Convertimos cada elemento explícitamente a texto
-                // antes de construir el nombre del campo.
-                field:
-                    issue.path
-                        .map(String)
-                        .join("."),
-
-                message:
-                    issue.message
-            })
-        )
+        details: issues.map((issue) => ({
+            field: issue.path.map(String).join("."),
+            message: issue.message
+        }))
     });
 }
 

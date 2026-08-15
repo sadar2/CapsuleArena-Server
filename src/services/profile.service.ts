@@ -19,20 +19,20 @@ export async function getCapsulesForUser(
     userId: string
 ): Promise<PublicCapsules> {
 
-    const user = await prisma.user.findUnique({
+    const profile = await prisma.profile.findUnique({
         where: {
-            id: userId
+            userId
         },
         select: {
             capsulesJson: true
         }
     });
 
-    if (!user) {
+    if (!profile) {
         return DEFAULT_CAPSULES;
     }
 
-    return normalizeCapsules(user.capsulesJson);
+    return normalizeCapsules(profile.capsulesJson);
 }
 
 
@@ -54,16 +54,16 @@ export async function updateUserProfile(
 
     if (input.displayName !== undefined) {
 
-        const existing = await prisma.user.findUnique({
+        const existing = await prisma.profile.findUnique({
             where: {
                 displayName: input.displayName
             },
             select: {
-                id: true
+                userId: true
             }
         });
 
-        if (existing && existing.id !== userId) {
+        if (existing && existing.userId !== userId) {
             throw new RegisterConflictError(
                 "DISPLAY_NAME_ALREADY_EXISTS"
             );
@@ -85,27 +85,39 @@ export async function updateUserProfile(
         ) as CapsulesInput;
     }
 
-    const user = await prisma.user.update({
-        where: {
-            id: userId
-        },
-        data,
-        select: {
-            id: true,
-            email: true,
-            displayName: true,
-            createdAt: true,
-            capsulesJson: true
-        }
+    const [user, profile] = await prisma.$transaction(async (tx) => {
+        const updatedProfile = await tx.profile.update({
+            where: {
+                userId
+            },
+            data,
+            select: {
+                displayName: true,
+                capsulesJson: true
+            }
+        });
+
+        const account = await tx.user.findUniqueOrThrow({
+            where: {
+                id: userId
+            },
+            select: {
+                id: true,
+                email: true,
+                createdAt: true
+            }
+        });
+
+        return [account, updatedProfile] as const;
     });
 
     return {
         user: {
             id: user.id,
             email: user.email,
-            displayName: user.displayName,
+            displayName: profile.displayName,
             createdAt: user.createdAt
         },
-        capsules: normalizeCapsules(user.capsulesJson)
+        capsules: normalizeCapsules(profile.capsulesJson)
     };
 }

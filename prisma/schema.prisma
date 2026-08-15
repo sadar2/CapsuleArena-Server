@@ -1,8 +1,6 @@
 // This is your Prisma schema file,
 // learn more about it in the docs: https://pris.ly/d/prisma-schema
 
-// Get a free hosted Postgres database in seconds: `npx create-db`
-
 generator client {
   provider = "prisma-client"
   output   = "../src/generated/prisma"
@@ -13,118 +11,101 @@ datasource db {
 }
 
 // ------------------------------------------------------------
-// USER
+// USER (cuenta / autenticación)
 // ------------------------------------------------------------
-//
-// Representa una cuenta registrada en CapsuleArena.
 model User {
-  // Identificador interno único de la cuenta.
-  //
-  // Prisma lo maneja como String, pero PostgreSQL lo almacenará
-  // utilizando su tipo nativo UUID.
   id String @id @default(uuid()) @db.Uuid
 
-  // Email utilizado para iniciar sesión.
-  //
-  // @unique impide que existan dos usuarios con el mismo email.
   email String @unique
 
-  // Nunca almacenaremos la contraseña original.
-  //
-  // Aquí se guardará únicamente el hash generado posteriormente
-  // con bcrypt.
   passwordHash String @map("password_hash")
 
-  // Nombre público del jugador dentro de CapsuleArena.
-  displayName String @unique @map("display_name")
-
-  // Armario: slot activo + 4 modelId (capsule_default / red / blue / green).
-  //
-  // JSON, no tabla aparte: en esta fase el jugador solo elige
-  // qué cápsula está activa; los 4 modelos de starter son fijos.
-  capsulesJson Json @default("{\"activeSlotIndex\":0,\"slots\":[{\"slotIndex\":0,\"modelId\":\"capsule_default\"},{\"slotIndex\":1,\"modelId\":\"capsule_red\"},{\"slotIndex\":2,\"modelId\":\"capsule_blue\"},{\"slotIndex\":3,\"modelId\":\"capsule_green\"}]}") @map("capsules_json")
-
-  // Fecha de creación de la cuenta.
   createdAt DateTime @default(now()) @map("created_at")
-
-  // Prisma actualizará este campo cuando el registro se modifique.
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  // Sesiones de autenticación que pertenecen a este usuario.
-  //
-  // Un usuario puede tener varias sesiones históricas:
-  // activas, expiradas o revocadas.
   sessions Session[]
-
   hostedRooms Room[]
+  matchReports MatchReport[]
 
-  // La tabla física en PostgreSQL se llamará "users".
+  profile Profile?
+  personalData PersonalData?
+
   @@map("users")
+}
+
+// ------------------------------------------------------------
+// PROFILE (público / juego)
+// ------------------------------------------------------------
+model Profile {
+  userId String @id @map("user_id") @db.Uuid
+
+  displayName String @unique @map("display_name")
+
+  capsulesJson Json @default("{\"activeSlotIndex\":0,\"slots\":[{\"slotIndex\":0,\"modelId\":\"capsule_default\"},{\"slotIndex\":1,\"modelId\":\"capsule_red\"},{\"slotIndex\":2,\"modelId\":\"capsule_blue\"},{\"slotIndex\":3,\"modelId\":\"capsule_green\"}]}") @map("capsules_json")
+
+  matchesPlayed Int @default(0) @map("matches_played")
+  wins Int @default(0)
+  draws Int @default(0)
+  losses Int @default(0)
+  disconnects Int @default(0)
+  points Int @default(0)
+
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("profiles")
+}
+
+// ------------------------------------------------------------
+// PERSONAL DATA (PII)
+// ------------------------------------------------------------
+//
+// continent: europe | asia | america | africa | oceania
+//
+model PersonalData {
+  userId String @id @map("user_id") @db.Uuid
+
+  phone String?
+  birthDate DateTime? @map("birth_date") @db.Date
+
+  // ISO-ish libre, p.ej. ES, MX (opcional).
+  countryCode String? @map("country_code")
+
+  continent String @default("europe")
+
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([continent])
+  @@map("personal_data")
 }
 
 // ------------------------------------------------------------
 // SESSION
 // ------------------------------------------------------------
-//
-// Representa una sesión de autenticación creada después
-// de que un usuario realiza correctamente el login.
 model Session {
-  // Identificador interno único de la sesión.
   id String @id @default(uuid()) @db.Uuid
 
-  // Usuario propietario de esta sesión.
-  //
-  // Esta columna será una clave foránea hacia users.id.
   userId String @map("user_id") @db.Uuid
 
-  // Hash del token de sesión.
-  //
-  // El servidor entregará al cliente el token real,
-  // pero en PostgreSQL almacenaremos solamente su hash.
-  //
-  // @unique evita que dos sesiones puedan tener
-  // accidentalmente el mismo tokenHash.
   tokenHash String @unique @map("token_hash")
 
-  // Momento en el que se creó la sesión.
   createdAt DateTime @default(now()) @map("created_at")
-
-  // Momento a partir del cual esta sesión deja de ser válida.
   expiresAt DateTime @map("expires_at")
-
-  // Última actividad conocida de esta sesión.
-  //
-  // El ? significa que puede ser NULL.
   lastSeenAt DateTime? @map("last_seen_at")
-
-  // Momento en el que la sesión fue anulada explícitamente.
-  //
-  // NULL significará que no ha sido revocada.
   revokedAt DateTime? @map("revoked_at")
 
-  // Relación Prisma con User.
-  //
-  // fields: columna local que actúa como clave foránea.
-  // references: columna de User a la que apunta.
-  //
-  // Si algún día se elimina una cuenta, sus sesiones
-  // asociadas también se eliminan.
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  // Índice para localizar rápidamente todas las sesiones
-  // asociadas a un usuario.
   @@index([userId])
-  // Nombre físico de la tabla PostgreSQL.
   @@map("sessions")
 }
 
 // ------------------------------------------------------------
 // ROOM
 // ------------------------------------------------------------
-//
-// Metadatos de una sala online. El gameplay sigue en el
-// Host jugador (Netcode); aquí solo se publica cómo unirse.
-//
 model Room {
   id String @id @default(uuid()) @db.Uuid
 
@@ -132,18 +113,14 @@ model Room {
 
   name String
 
-  // 2 = 1v1, 4 = 2v2
   maxPlayers Int @map("max_players")
-
   currentPlayers Int @default(1) @map("current_players")
 
-  // NULL = sala abierta (sin contraseña).
   passwordHash String? @map("password_hash")
 
   hostAddress String @map("host_address")
   hostPort Int @map("host_port")
 
-  // waiting | in_progress | closed
   status String @default("waiting")
 
   createdAt DateTime @default(now()) @map("created_at")
@@ -153,4 +130,32 @@ model Room {
 
   @@index([status, lastHeartbeatAt])
   @@map("rooms")
+}
+
+// ------------------------------------------------------------
+// MATCH REPORT
+// ------------------------------------------------------------
+model MatchReport {
+  id String @id @default(uuid()) @db.Uuid
+
+  reporterUserId String @map("reporter_user_id") @db.Uuid
+
+  clientMatchId String @map("client_match_id")
+
+  endReason String @map("end_reason")
+  isRanked Boolean @map("is_ranked")
+  result String
+
+  teamAScore Int @map("team_a_score")
+  teamBScore Int @map("team_b_score")
+
+  mode String @default("OneVsOne")
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  reporter User @relation(fields: [reporterUserId], references: [id], onDelete: Cascade)
+
+  @@unique([clientMatchId, reporterUserId])
+  @@index([reporterUserId, createdAt])
+  @@map("match_reports")
 }
