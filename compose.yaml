@@ -99,10 +99,12 @@ services:
       DATABASE_URL: >-
         postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
 
-    # Debe ser accesible desde Windows/Unity mediante:
+    # Dev (Unity useTls=false): HTTP/WS directo.
     #
-    # http://192.168.1.73:3000
-    # ws://192.168.1.73:3000/ws
+    # http://<vm-ip>:3000
+    # ws://<vm-ip>:3000/ws
+    #
+    # Prod TFG (Unity useTls=true): pasar por Nginx en 443.
     #
     ports:
       - "3000:3000"
@@ -124,6 +126,34 @@ services:
       retries: 5
       start_period: 5s
 
+    restart: unless-stopped
+
+
+  # ==========================================================
+  # NGINX — TLS (Fase 9)
+  # ==========================================================
+  #
+  # Capa HTTPS/WSS en 443. Node no cambia: sigue en HTTP :3000.
+  #
+  # Unity (prod):
+  #   https://<vm-ip>/...
+  #   wss://<vm-ip>/ws
+  #
+  # Generar certs ANTES del primer arranque:
+  #   ./scripts/generate-dev-certs.sh <ip-de-la-vm>
+  #
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: capsulearena-nginx
+    ports:
+      - "443:443"
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/certs:/etc/nginx/certs:ro
+    depends_on:
+      api:
+        condition: service_healthy
     restart: unless-stopped
 
 

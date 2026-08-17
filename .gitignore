@@ -26,3 +26,11 @@ dist/
 .idea/
 
 /src/generated/prisma
+
+# Backups locales de PostgreSQL (pueden contener datos de usuarios).
+backups/
+
+# Certificados TLS reales (se generan en la VM, no se versionan).
+nginx/certs/*.crt
+nginx/certs/*.key
+nginx/certs/*.pem

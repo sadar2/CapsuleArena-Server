@@ -18,6 +18,14 @@ import {
     SessionReplacementError
 } from "../services/auth.service.js";
 
+import {
+    getCapsulesForUser
+} from "../services/profile.service.js";
+
+import {
+    getStatsForUser
+} from "../services/match.service.js";
+
 
 // ============================================================
 // REGISTER CONTROLLER
@@ -386,11 +394,32 @@ export async function meController(
 
 
     // --------------------------------------------------------
-    // 2. RESPUESTA
+    // 2. ARMARIO
+    // --------------------------------------------------------
+    //
+    // El middleware no carga capsulesJson (el WebSocket
+    // no lo necesita). GET /me sí lo añade para Unity.
+    //
+
+    const capsules =
+        await getCapsulesForUser(
+            user.id
+        );
+
+    const stats =
+        await getStatsForUser(
+            user.id
+        );
+
+
+    // --------------------------------------------------------
+    // 3. RESPUESTA
     // --------------------------------------------------------
 
     response.status(200).json({
-        user
+        user,
+        capsules,
+        stats
     });
 }
 

@@ -30,6 +30,10 @@ import {
     disconnectReplacedSession
 } from "../websocket/ws.registry.js";
 
+import {
+    normalizeCapsules
+} from "../lib/capsules.js";
+
 
 // ------------------------------------------------------------
 // CONFIGURACIÓN DE BCRYPT
@@ -58,13 +62,9 @@ const BCRYPT_ROUNDS = 10;
 const SESSION_TOKEN_BYTES = 32;
 
 
-// Duración inicial de una Session.
+// Duración de una Session: 7 días.
 //
-// Para esta fase utilizaremos 7 días.
-//
-// Más adelante podrá moverse a configuración o .env.
-//
-const SESSION_DURATION_DAYS = 7;
+const SESSION_DURATION_MINUTES = 7 * 24 * 60;
 
 
 // ============================================================
@@ -255,7 +255,7 @@ export async function registerUser(
     // --------------------------------------------------------
 
     const existingDisplayName =
-        await prisma.user.findUnique({
+        await prisma.profile.findUnique({
             where: {
                 displayName: input.displayName
             }
@@ -288,7 +288,7 @@ export async function registerUser(
 
 
     // --------------------------------------------------------
-    // 4. CREAR USER
+    // 4. CREAR USER + PROFILE + PERSONAL DATA
     // --------------------------------------------------------
 
     const user =
@@ -297,7 +297,16 @@ export async function registerUser(
             data: {
                 email: input.email,
                 passwordHash,
-                displayName: input.displayName
+                profile: {
+                    create: {
+                        displayName: input.displayName
+                    }
+                },
+                personalData: {
+                    create: {
+                        continent: "europe"
+                    }
+                }
             },
 
             // No permitimos que passwordHash salga del
@@ -305,8 +314,12 @@ export async function registerUser(
             select: {
                 id: true,
                 email: true,
-                displayName: true,
-                createdAt: true
+                createdAt: true,
+                profile: {
+                    select: {
+                        displayName: true
+                    }
+                }
             }
         });
 
@@ -315,7 +328,12 @@ export async function registerUser(
     // 5. DEVOLVER USER PÚBLICO
     // --------------------------------------------------------
 
-    return user;
+    return {
+        id: user.id,
+        email: user.email,
+        displayName: user.profile!.displayName,
+        createdAt: user.createdAt
+    };
 }
 
 
@@ -371,9 +389,14 @@ export async function loginUser(
             select: {
                 id: true,
                 email: true,
-                displayName: true,
                 createdAt: true,
-                passwordHash: true
+                passwordHash: true,
+                profile: {
+                    select: {
+                        displayName: true,
+                        capsulesJson: true
+                    }
+                }
             }
         });
 
@@ -800,9 +823,9 @@ if (
         new Date();
 
 
-    expiresAt.setDate(
-        expiresAt.getDate() +
-        SESSION_DURATION_DAYS
+    expiresAt.setMinutes(
+        expiresAt.getMinutes() +
+        SESSION_DURATION_MINUTES
     );
 
 
@@ -846,14 +869,18 @@ if (
         user: {
             id: user.id,
             email: user.email,
-            displayName: user.displayName,
+            displayName: user.profile?.displayName ?? "",
             createdAt: user.createdAt
         },
 
         token,
 
         expiresAt:
-            session.expiresAt
+            session.expiresAt,
+
+        capsules: normalizeCapsules(
+            user.profile?.capsulesJson
+        )
     };
 }
 

@@ -10,6 +10,8 @@ import { healthRouter } from "./routes/health.routes.js";
 
 // Importamos las rutas relacionadas con autenticación.
 import { authRouter } from "./routes/auth.routes.js";
+import { roomRouter } from "./routes/room.routes.js";
+import { matchRouter } from "./routes/match.routes.js";
 
 // ------------------------------------------------------------
 // APLICACIÓN EXPRESS
@@ -43,3 +45,5 @@ app.use(healthRouter);
 //
 // POST /auth/register
 app.use(authRouter);
+app.use(roomRouter);
+app.use(matchRouter);

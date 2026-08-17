@@ -119,8 +119,12 @@ export async function validateSessionToken(
                 select: {
                     id: true,
                     email: true,
-                    displayName: true,
-                    createdAt: true
+                    createdAt: true,
+                    profile: {
+                        select: {
+                            displayName: true
+                        }
+                    }
                 }
             }
         }
@@ -183,7 +187,12 @@ export async function validateSessionToken(
 
     return {
         sessionId: session.id,
-        user: session.user
+        user: {
+            id: session.user.id,
+            email: session.user.email,
+            displayName: session.user.profile?.displayName ?? "",
+            createdAt: session.user.createdAt
+        }
     };
 }
 

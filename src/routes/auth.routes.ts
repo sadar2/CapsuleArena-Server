@@ -7,6 +7,10 @@ import {
     registerController
 } from "../controllers/auth.controller.js";
 
+import {
+    updateProfileController
+} from "../controllers/profile.controller.js";
+
 import { requireAuth } from "../middleware/auth.middleware.js";
 
 // ------------------------------------------------------------
@@ -68,6 +72,20 @@ authRouter.get(
     "/me",
     requireAuth,
     meController
+);
+
+// ------------------------------------------------------------
+// PROFILE
+// ------------------------------------------------------------
+//
+// PUT /me/profile
+//
+// Actualiza displayName y/o el armario (4 cápsulas + slot activo).
+//
+authRouter.put(
+    "/me/profile",
+    requireAuth,
+    updateProfileController
 );
 
 // ------------------------------------------------------------
