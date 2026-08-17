@@ -28,33 +28,37 @@ Unity Host <--------------------> Unity Guest
 
 ## Fase 9 — HTTP y HTTPS (Opción C)
 
-Node sigue escuchando **HTTP/WS en :3000** (sin reescribir Express).  
-Nginx termina TLS en **:443** y hace reverse proxy hacia `api:3000`.
+Node sigue en **HTTP/WS :3000**. Nginx termina TLS y hace proxy a `api:3000`.
+
+En la VM de Mint **Apache suele ocupar 80 y 443**. Por eso el host publica HTTPS en **8443** (no hace falta parar Apache). OpenSSL corre **dentro de Docker**; no hay que instalarlo ni ejecutar scripts en el host.
 
 | Entorno | Unity `BackendConfig` | URL |
 |---------|------------------------|-----|
 | Dev | `useTls = false`, puerto 3000 | `http://<vm>:3000` / `ws://<vm>:3000/ws` |
-| Prod TFG | `useTls = true`, puerto 443 | `https://<vm>` / `wss://<vm>/ws` |
+| HTTPS TFG | `useTls = true`, puerto **8443** | `https://<vm>:8443` / `wss://<vm>:8443/ws` |
 
-`.env` **no se versiona** (usuario, password y `DATABASE_URL`). Copiarlo a mano en la VM.
+`.env` **no se versiona**. Puedes añadir (sin tocar usuario/pass):
+
+```
+CERT_IP=192.168.1.73
+HTTPS_HOST_PORT=8443
+```
 
 ### Arranque en Linux Mint (VM)
 
 ```bash
-# 1. Conservar el .env de la VM (secretos).
-# 2. Copiar o git pull esta carpeta.
-# 3. Certificado autofirmado (IP de la VM):
-chmod +x scripts/generate-dev-certs.sh
-./scripts/generate-dev-certs.sh 192.168.1.73
-
-# 4. Contenedores (postgres + migrate + api + nginx)
+cd ~/CapsuleArena-Server
 docker compose up -d --build
 
-# 5. Comprobar
 curl http://127.0.0.1:3000/health
-curl -k https://127.0.0.1/health
+curl -k https://127.0.0.1:8443/health
 ```
 
-Firewall Mint: permitir **443** (y **3000** si sigues usando HTTP en el Editor).
+Firewall: **8443** (y **3000** para el Editor). Si nginx quedó en estado `Created`, bórralo y vuelve a levantar:
 
-En Windows, instala/confía `nginx/certs/server.crt` para que Unity no rechace el certificado de desarrollo.
+```bash
+docker rm -f capsulearena-nginx
+docker compose up -d
+```
+
+En Windows, confía `nginx/certs/server.crt` para que Unity acepte el certificado de desarrollo.

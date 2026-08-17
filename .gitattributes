@@ -1,0 +1,5 @@
+# Force Unix line endings so scripts run on Linux Mint
+# (Windows CRLF breaks shebang: /usr/bin/env: 'bash\r').
+*.sh text eol=lf
+nginx/nginx.conf text eol=lf
+compose.yaml text eol=lf

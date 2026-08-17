@@ -130,28 +130,65 @@ services:
 
 
   # ==========================================================
+  # CERTS — OpenSSL dentro de Docker (Fase 9)
+  # ==========================================================
+  #
+  # No hace falta openssl en el host de Mint.
+  # Si nginx/certs/server.crt ya existe, este contenedor sale 0.
+  #
+  # CERT_IP debe ser la IP LAN de la VM (Unity / SAN del certificado).
+  #
+  certs:
+    image: alpine:3.21
+    container_name: capsulearena-certs
+    environment:
+      CERT_IP: ${CERT_IP:-192.168.1.73}
+    volumes:
+      - ./nginx/certs:/certs
+    command:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        apk add --no-cache openssl
+        if [ -f /certs/server.crt ] && [ -f /certs/server.key ]; then
+          echo "[certs] TLS already present"
+          exit 0
+        fi
+        echo "[certs] generating self-signed cert SAN IP=$${CERT_IP}"
+        openssl req -x509 -nodes -days 825 -newkey rsa:2048 \
+          -keyout /certs/server.key \
+          -out /certs/server.crt \
+          -subj "/CN=capsulearena-dev" \
+          -addext "subjectAltName=IP:$${CERT_IP},DNS:localhost"
+        chmod 600 /certs/server.key
+        echo "[certs] done"
+    restart: "no"
+
+
+  # ==========================================================
   # NGINX — TLS (Fase 9)
   # ==========================================================
   #
-  # Capa HTTPS/WSS en 443. Node no cambia: sigue en HTTP :3000.
+  # Node sigue en HTTP :3000.
+  # En esta VM Apache ya ocupa 80 y 443, así que el host usa 8443.
   #
-  # Unity (prod):
-  #   https://<vm-ip>/...
-  #   wss://<vm-ip>/ws
-  #
-  # Generar certs ANTES del primer arranque:
-  #   ./scripts/generate-dev-certs.sh <ip-de-la-vm>
+  # Unity (HTTPS):
+  #   useTls=true  Port=8443
+  #   https://<vm-ip>:8443
+  #   wss://<vm-ip>:8443/ws
   #
   nginx:
     image: nginx:1.27-alpine
     container_name: capsulearena-nginx
     ports:
-      - "443:443"
-      - "80:80"
+      - "${HTTPS_HOST_PORT:-8443}:443"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./nginx/certs:/etc/nginx/certs:ro
     depends_on:
+      certs:
+        condition: service_completed_successfully
       api:
         condition: service_healthy
     restart: unless-stopped
