@@ -8,8 +8,10 @@ import bcrypt from "bcrypt";
 import { prisma } from "../lib/prisma.js";
 
 import type {
+    ForgotPasswordInput,
     LoginInput,
-    RegisterInput
+    RegisterInput,
+    ResetPasswordInput
 } from "../schemas/auth.schemas.js";
 
 import {
@@ -927,4 +929,70 @@ export async function logoutSession(
             revokedAt: new Date()
         }
     });
+}
+
+
+// ============================================================
+// PASSWORD RECOVERY (mock code 1983 — sin email todavía)
+// ============================================================
+
+export const MOCK_PASSWORD_RESET_CODE = "1983";
+
+export class InvalidResetCodeError extends Error {
+    public readonly code = "INVALID_RESET_CODE";
+
+    constructor() {
+        super("INVALID_RESET_CODE");
+        this.name = "InvalidResetCodeError";
+    }
+}
+
+export async function requestPasswordReset(
+    input: ForgotPasswordInput
+): Promise<void> {
+    const user = await prisma.user.findUnique({
+        where: { email: input.email },
+        select: { id: true }
+    });
+
+    console.log(
+        `[auth] password reset requested email=${input.email} ` +
+        `exists=${user != null} mockCode=${MOCK_PASSWORD_RESET_CODE}`
+    );
+}
+
+export async function resetPasswordWithCode(
+    input: ResetPasswordInput
+): Promise<void> {
+    if (input.code !== MOCK_PASSWORD_RESET_CODE) {
+        throw new InvalidResetCodeError();
+    }
+
+    const user = await prisma.user.findUnique({
+        where: { email: input.email },
+        select: { id: true }
+    });
+
+    if (!user) {
+        throw new InvalidResetCodeError();
+    }
+
+    const passwordHash = await bcrypt.hash(input.newPassword, BCRYPT_ROUNDS);
+
+    await prisma.user.update({
+        where: { id: user.id },
+        data: { passwordHash }
+    });
+
+    await prisma.session.updateMany({
+        where: {
+            userId: user.id,
+            revokedAt: null
+        },
+        data: {
+            revokedAt: new Date()
+        }
+    });
+
+    console.log(`[auth] password reset OK userId=${user.id}`);
 }

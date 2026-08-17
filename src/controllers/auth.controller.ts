@@ -4,17 +4,22 @@ import type {
 } from "express";
 
 import {
+    forgotPasswordSchema,
     loginSchema,
-    registerSchema
+    registerSchema,
+    resetPasswordSchema
 } from "../schemas/auth.schemas.js";
 
 import {
     ExistingSessionError,
     InvalidCredentialsError,
+    InvalidResetCodeError,
     loginUser,
     logoutSession,
     RegisterConflictError,
     registerUser,
+    requestPasswordReset,
+    resetPasswordWithCode,
     SessionReplacementError
 } from "../services/auth.service.js";
 
@@ -495,5 +500,61 @@ export async function logoutController(
             error:
                 "INTERNAL_SERVER_ERROR"
         });
+    }
+}
+
+function validationFailed(
+    response: Response,
+    issues: ReadonlyArray<{ path: readonly PropertyKey[]; message: string }>
+): void {
+    response.status(400).json({
+        error: "VALIDATION_ERROR",
+        details: issues.map((issue) => ({
+            field: issue.path.map(String).join("."),
+            message: issue.message
+        }))
+    });
+}
+
+export async function forgotPasswordController(
+    request: Request,
+    response: Response
+): Promise<void> {
+    const parsed = forgotPasswordSchema.safeParse(request.body);
+    if (!parsed.success) {
+        validationFailed(response, parsed.error.issues);
+        return;
+    }
+
+    try {
+        await requestPasswordReset(parsed.data);
+        response.status(200).json({ status: "ok" });
+    } catch (error) {
+        console.error("Unexpected error requesting password reset:", error);
+        response.status(500).json({ error: "INTERNAL_SERVER_ERROR" });
+    }
+}
+
+export async function resetPasswordController(
+    request: Request,
+    response: Response
+): Promise<void> {
+    const parsed = resetPasswordSchema.safeParse(request.body);
+    if (!parsed.success) {
+        validationFailed(response, parsed.error.issues);
+        return;
+    }
+
+    try {
+        await resetPasswordWithCode(parsed.data);
+        response.status(200).json({ status: "ok" });
+    } catch (error) {
+        if (error instanceof InvalidResetCodeError) {
+            response.status(400).json({ error: error.code });
+            return;
+        }
+
+        console.error("Unexpected error resetting password:", error);
+        response.status(500).json({ error: "INTERNAL_SERVER_ERROR" });
     }
 }

@@ -124,3 +124,43 @@ export const loginSchema = z.object({
 //
 // Conceptualmente sería nuestro LoginRequest de C#.
 export type LoginInput = z.infer<typeof loginSchema>;
+
+// ------------------------------------------------------------
+// FORGOT / RESET PASSWORD (Fase 9.3)
+//
+// Por ahora no hay SMTP: el código de recuperación es un mock
+// fijo (1983). El envío por email se añadirá más adelante.
+// ------------------------------------------------------------
+
+export const forgotPasswordSchema = z.object({
+    email: z
+        .string()
+        .trim()
+        .toLowerCase()
+        .pipe(z.email())
+});
+
+export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
+
+export const resetPasswordSchema = z.object({
+    email: z
+        .string()
+        .trim()
+        .toLowerCase()
+        .pipe(z.email()),
+    code: z
+        .string()
+        .trim()
+        .min(1, { error: "Reset code is required." }),
+    newPassword: z
+        .string()
+        .min(8, { error: "Password must contain at least 8 characters." })
+        .refine(
+            (password) => Buffer.byteLength(password, "utf8") <= 72,
+            {
+                error: "Password must not exceed 72 bytes."
+            }
+        )
+});
+
+export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
