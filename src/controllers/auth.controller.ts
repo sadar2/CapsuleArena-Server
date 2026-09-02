@@ -5,16 +5,21 @@ import type {
 
 import {
     loginSchema,
-    registerSchema
+    registerSchema,
+    forgotPasswordSchema,
+    resetPasswordSchema
 } from "../schemas/auth.schemas.js";
 
 import {
     ExistingSessionError,
     InvalidCredentialsError,
+    InvalidResetCodeError,
     loginUser,
     logoutSession,
     RegisterConflictError,
     registerUser,
+    requestPasswordReset,
+    resetPasswordWithCode,
     SessionReplacementError
 } from "../services/auth.service.js";
 
@@ -490,6 +495,125 @@ export async function logoutController(
             error
         );
 
+
+        response.status(500).json({
+            error:
+                "INTERNAL_SERVER_ERROR"
+        });
+    }
+}
+
+
+export async function forgotPasswordController(
+    request: Request,
+    response: Response
+): Promise<void> {
+
+    const validationResult =
+        forgotPasswordSchema.safeParse(
+            request.body
+        );
+
+    if (!validationResult.success) {
+
+        const errors =
+            validationResult.error.issues.map(
+                (issue) => ({
+                    field:
+                        issue.path.join("."),
+                    message:
+                        issue.message
+                })
+            );
+
+        response.status(400).json({
+            error: "VALIDATION_ERROR",
+            details: errors
+        });
+
+        return;
+    }
+
+    try {
+
+        await requestPasswordReset(
+            validationResult.data
+        );
+
+        response.status(200).json({
+            status: "ok"
+        });
+    }
+    catch (error: unknown) {
+
+        console.error(
+            "Unexpected error requesting password reset:",
+            error
+        );
+
+        response.status(500).json({
+            error:
+                "INTERNAL_SERVER_ERROR"
+        });
+    }
+}
+
+
+export async function resetPasswordController(
+    request: Request,
+    response: Response
+): Promise<void> {
+
+    const validationResult =
+        resetPasswordSchema.safeParse(
+            request.body
+        );
+
+    if (!validationResult.success) {
+
+        const errors =
+            validationResult.error.issues.map(
+                (issue) => ({
+                    field:
+                        issue.path.join("."),
+                    message:
+                        issue.message
+                })
+            );
+
+        response.status(400).json({
+            error: "VALIDATION_ERROR",
+            details: errors
+        });
+
+        return;
+    }
+
+    try {
+
+        await resetPasswordWithCode(
+            validationResult.data
+        );
+
+        response.status(200).json({
+            status: "ok"
+        });
+    }
+    catch (error: unknown) {
+
+        if (error instanceof InvalidResetCodeError) {
+
+            response.status(400).json({
+                error: "INVALID_RESET_CODE"
+            });
+
+            return;
+        }
+
+        console.error(
+            "Unexpected error resetting password:",
+            error
+        );
 
         response.status(500).json({
             error:

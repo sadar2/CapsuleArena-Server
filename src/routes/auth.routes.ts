@@ -1,10 +1,12 @@
 import { Router } from "express";
 
 import {
+    forgotPasswordController,
     loginController,
     logoutController,
     meController,
-    registerController
+    registerController,
+    resetPasswordController
 } from "../controllers/auth.controller.js";
 
 import {
@@ -107,4 +109,14 @@ authRouter.post(
     "/auth/logout",
     requireAuth,
     logoutController
+);
+
+authRouter.post(
+    "/auth/forgot-password",
+    forgotPasswordController
+);
+
+authRouter.post(
+    "/auth/reset-password",
+    resetPasswordController
 );

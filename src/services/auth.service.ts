@@ -8,8 +8,10 @@ import bcrypt from "bcrypt";
 import { prisma } from "../lib/prisma.js";
 
 import type {
+    ForgotPasswordInput,
     LoginInput,
-    RegisterInput
+    RegisterInput,
+    ResetPasswordInput
 } from "../schemas/auth.schemas.js";
 
 import {
@@ -65,6 +67,10 @@ const SESSION_TOKEN_BYTES = 32;
 // Duración de una Session: 7 días.
 //
 const SESSION_DURATION_MINUTES = 7 * 24 * 60;
+
+// Código mock de recuperación (Fase 9.3). SMTP queda fuera de esta fase.
+const MOCK_PASSWORD_RESET_CODE =
+    process.env.MOCK_PASSWORD_RESET_CODE ?? "1983";
 
 
 // ============================================================
@@ -197,6 +203,16 @@ export class ExistingSessionError extends Error {
 // SESSION_REPLACEMENT_IN_PROGRESS
 //     Ya existe otro challenge pendiente contra A.
 //
+export class InvalidResetCodeError extends Error {
+
+    constructor() {
+        super("INVALID_RESET_CODE");
+
+        this.name = "InvalidResetCodeError";
+    }
+}
+
+
 export class SessionReplacementError extends Error {
 
     constructor(
@@ -304,7 +320,10 @@ export async function registerUser(
                 },
                 personalData: {
                     create: {
-                        continent: "europe"
+                        phone: input.phone,
+                        birthDate: new Date(`${input.birthDate}T00:00:00.000Z`),
+                        countryCode: input.countryCode,
+                        continent: input.continent
                     }
                 }
             },
@@ -927,4 +946,74 @@ export async function logoutSession(
             revokedAt: new Date()
         }
     });
+}
+
+
+// ============================================================
+// PASSWORD RESET (mock 1983)
+// ============================================================
+
+export async function requestPasswordReset(
+    input: ForgotPasswordInput
+): Promise<void> {
+
+    // No revelamos si el email existe. SMTP no está integrado.
+    await prisma.user.findUnique({
+        where: {
+            email: input.email
+        },
+        select: {
+            id: true
+        }
+    });
+}
+
+
+export async function resetPasswordWithCode(
+    input: ResetPasswordInput
+): Promise<void> {
+
+    const user =
+        await prisma.user.findUnique({
+            where: {
+                email: input.email
+            },
+            select: {
+                id: true
+            }
+        });
+
+    if (!user || input.code !== MOCK_PASSWORD_RESET_CODE) {
+        throw new InvalidResetCodeError();
+    }
+
+    const passwordHash =
+        await bcrypt.hash(
+            input.newPassword,
+            BCRYPT_ROUNDS
+        );
+
+    await prisma.user.update({
+        where: {
+            id: user.id
+        },
+        data: {
+            passwordHash
+        }
+    });
+
+    const activeSessions =
+        await prisma.session.findMany({
+            where: {
+                userId: user.id,
+                revokedAt: null
+            },
+            select: {
+                id: true
+            }
+        });
+
+    await revokeSessions(
+        activeSessions.map((session) => session.id)
+    );
 }
