@@ -4,9 +4,9 @@ import type {
 } from "express";
 
 import {
-    forgotPasswordSchema,
     loginSchema,
     registerSchema,
+    forgotPasswordSchema,
     resetPasswordSchema
 } from "../schemas/auth.schemas.js";
 
@@ -503,58 +503,121 @@ export async function logoutController(
     }
 }
 
-function validationFailed(
-    response: Response,
-    issues: ReadonlyArray<{ path: readonly PropertyKey[]; message: string }>
-): void {
-    response.status(400).json({
-        error: "VALIDATION_ERROR",
-        details: issues.map((issue) => ({
-            field: issue.path.map(String).join("."),
-            message: issue.message
-        }))
-    });
-}
 
 export async function forgotPasswordController(
     request: Request,
     response: Response
 ): Promise<void> {
-    const parsed = forgotPasswordSchema.safeParse(request.body);
-    if (!parsed.success) {
-        validationFailed(response, parsed.error.issues);
+
+    const validationResult =
+        forgotPasswordSchema.safeParse(
+            request.body
+        );
+
+    if (!validationResult.success) {
+
+        const errors =
+            validationResult.error.issues.map(
+                (issue) => ({
+                    field:
+                        issue.path.join("."),
+                    message:
+                        issue.message
+                })
+            );
+
+        response.status(400).json({
+            error: "VALIDATION_ERROR",
+            details: errors
+        });
+
         return;
     }
 
     try {
-        await requestPasswordReset(parsed.data);
-        response.status(200).json({ status: "ok" });
-    } catch (error) {
-        console.error("Unexpected error requesting password reset:", error);
-        response.status(500).json({ error: "INTERNAL_SERVER_ERROR" });
+
+        await requestPasswordReset(
+            validationResult.data
+        );
+
+        response.status(200).json({
+            status: "ok"
+        });
+    }
+    catch (error: unknown) {
+
+        console.error(
+            "Unexpected error requesting password reset:",
+            error
+        );
+
+        response.status(500).json({
+            error:
+                "INTERNAL_SERVER_ERROR"
+        });
     }
 }
+
 
 export async function resetPasswordController(
     request: Request,
     response: Response
 ): Promise<void> {
-    const parsed = resetPasswordSchema.safeParse(request.body);
-    if (!parsed.success) {
-        validationFailed(response, parsed.error.issues);
+
+    const validationResult =
+        resetPasswordSchema.safeParse(
+            request.body
+        );
+
+    if (!validationResult.success) {
+
+        const errors =
+            validationResult.error.issues.map(
+                (issue) => ({
+                    field:
+                        issue.path.join("."),
+                    message:
+                        issue.message
+                })
+            );
+
+        response.status(400).json({
+            error: "VALIDATION_ERROR",
+            details: errors
+        });
+
         return;
     }
 
     try {
-        await resetPasswordWithCode(parsed.data);
-        response.status(200).json({ status: "ok" });
-    } catch (error) {
+
+        await resetPasswordWithCode(
+            validationResult.data
+        );
+
+        response.status(200).json({
+            status: "ok"
+        });
+    }
+    catch (error: unknown) {
+
         if (error instanceof InvalidResetCodeError) {
-            response.status(400).json({ error: error.code });
+
+            response.status(400).json({
+                error: "INVALID_RESET_CODE"
+            });
+
             return;
         }
 
-        console.error("Unexpected error resetting password:", error);
-        response.status(500).json({ error: "INTERNAL_SERVER_ERROR" });
+        console.error(
+            "Unexpected error resetting password:",
+            error
+        );
+
+        response.status(500).json({
+            error:
+                "INTERNAL_SERVER_ERROR"
+        });
     }
 }

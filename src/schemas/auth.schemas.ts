@@ -49,6 +49,15 @@ export const registerSchema = z.object({
             {
                 error: "Password must not exceed 72 bytes."
             }
+        )
+        .refine(
+            (password) =>
+                /[A-Za-z]/.test(password) &&
+                /\d/.test(password) &&
+                /[^A-Za-z0-9]/.test(password),
+            {
+                error: "Password must contain letters, numbers and symbols."
+            }
         ),
 
     // Nombre público del jugador.
@@ -60,7 +69,42 @@ export const registerSchema = z.object({
         .string()
         .trim()
         .min(3, { error: "Display name must contain at least 3 characters." })
-        .max(24, { error: "Display name must contain at most 24 characters." })
+        .max(24, { error: "Display name must contain at most 24 characters." }),
+
+    // Teléfono de personal_data. En UI se admite + y dígitos.
+    phone: z
+        .string()
+        .trim()
+        .min(8, { error: "Phone must contain at least 8 digits." })
+        .max(20, { error: "Phone is too long." })
+        .regex(/^\+?[0-9][0-9\s-]{6,18}[0-9]$/, {
+            error: "Phone format is invalid."
+        }),
+
+    // API/Postgres: yyyy-MM-dd. La UI convierte desde dd/mm/yyyy.
+    birthDate: z
+        .string()
+        .trim()
+        .regex(/^\d{4}-\d{2}-\d{2}$/, {
+            error: "Birth date must be yyyy-MM-dd."
+        }),
+
+    // ISO 3166-1 alpha-2 (ES, FR, GB, US...). Lista ampliable en el cliente.
+    countryCode: z
+        .string()
+        .trim()
+        .toUpperCase()
+        .min(2, { error: "Country code is required." })
+        .max(3, { error: "Country code is invalid." }),
+
+    // Filtro de ranking regional. Independiente del país.
+    continent: z.enum([
+        "america",
+        "europe",
+        "africa",
+        "asia",
+        "oceania"
+    ])
 });
 
 
@@ -126,10 +170,7 @@ export const loginSchema = z.object({
 export type LoginInput = z.infer<typeof loginSchema>;
 
 // ------------------------------------------------------------
-// FORGOT / RESET PASSWORD (Fase 9.3)
-//
-// Por ahora no hay SMTP: el código de recuperación es un mock
-// fijo (1983). El envío por email se añadirá más adelante.
+// FORGOT / RESET PASSWORD (código mock 1983, sin SMTP)
 // ------------------------------------------------------------
 
 export const forgotPasswordSchema = z.object({
@@ -148,10 +189,12 @@ export const resetPasswordSchema = z.object({
         .trim()
         .toLowerCase()
         .pipe(z.email()),
+
     code: z
         .string()
         .trim()
         .min(1, { error: "Reset code is required." }),
+
     newPassword: z
         .string()
         .min(8, { error: "Password must contain at least 8 characters." })

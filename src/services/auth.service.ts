@@ -68,6 +68,10 @@ const SESSION_TOKEN_BYTES = 32;
 //
 const SESSION_DURATION_MINUTES = 7 * 24 * 60;
 
+// Código mock de recuperación (Fase 9.3). SMTP queda fuera de esta fase.
+const MOCK_PASSWORD_RESET_CODE =
+    process.env.MOCK_PASSWORD_RESET_CODE ?? "1983";
+
 
 // ============================================================
 // ERRORES DE REGISTRO
@@ -199,6 +203,16 @@ export class ExistingSessionError extends Error {
 // SESSION_REPLACEMENT_IN_PROGRESS
 //     Ya existe otro challenge pendiente contra A.
 //
+export class InvalidResetCodeError extends Error {
+
+    constructor() {
+        super("INVALID_RESET_CODE");
+
+        this.name = "InvalidResetCodeError";
+    }
+}
+
+
 export class SessionReplacementError extends Error {
 
     constructor(
@@ -306,7 +320,10 @@ export async function registerUser(
                 },
                 personalData: {
                     create: {
-                        continent: "europe"
+                        phone: input.phone,
+                        birthDate: new Date(`${input.birthDate}T00:00:00.000Z`),
+                        countryCode: input.countryCode,
+                        continent: input.continent
                     }
                 }
             },
@@ -933,66 +950,70 @@ export async function logoutSession(
 
 
 // ============================================================
-// PASSWORD RECOVERY (mock code 1983 — sin email todavía)
+// PASSWORD RESET (mock 1983)
 // ============================================================
-
-export const MOCK_PASSWORD_RESET_CODE = "1983";
-
-export class InvalidResetCodeError extends Error {
-    public readonly code = "INVALID_RESET_CODE";
-
-    constructor() {
-        super("INVALID_RESET_CODE");
-        this.name = "InvalidResetCodeError";
-    }
-}
 
 export async function requestPasswordReset(
     input: ForgotPasswordInput
 ): Promise<void> {
-    const user = await prisma.user.findUnique({
-        where: { email: input.email },
-        select: { id: true }
-    });
 
-    console.log(
-        `[auth] password reset requested email=${input.email} ` +
-        `exists=${user != null} mockCode=${MOCK_PASSWORD_RESET_CODE}`
-    );
+    // No revelamos si el email existe. SMTP no está integrado.
+    await prisma.user.findUnique({
+        where: {
+            email: input.email
+        },
+        select: {
+            id: true
+        }
+    });
 }
+
 
 export async function resetPasswordWithCode(
     input: ResetPasswordInput
 ): Promise<void> {
-    if (input.code !== MOCK_PASSWORD_RESET_CODE) {
+
+    const user =
+        await prisma.user.findUnique({
+            where: {
+                email: input.email
+            },
+            select: {
+                id: true
+            }
+        });
+
+    if (!user || input.code !== MOCK_PASSWORD_RESET_CODE) {
         throw new InvalidResetCodeError();
     }
 
-    const user = await prisma.user.findUnique({
-        where: { email: input.email },
-        select: { id: true }
-    });
-
-    if (!user) {
-        throw new InvalidResetCodeError();
-    }
-
-    const passwordHash = await bcrypt.hash(input.newPassword, BCRYPT_ROUNDS);
+    const passwordHash =
+        await bcrypt.hash(
+            input.newPassword,
+            BCRYPT_ROUNDS
+        );
 
     await prisma.user.update({
-        where: { id: user.id },
-        data: { passwordHash }
-    });
-
-    await prisma.session.updateMany({
         where: {
-            userId: user.id,
-            revokedAt: null
+            id: user.id
         },
         data: {
-            revokedAt: new Date()
+            passwordHash
         }
     });
 
-    console.log(`[auth] password reset OK userId=${user.id}`);
+    const activeSessions =
+        await prisma.session.findMany({
+            where: {
+                userId: user.id,
+                revokedAt: null
+            },
+            select: {
+                id: true
+            }
+        });
+
+    await revokeSessions(
+        activeSessions.map((session) => session.id)
+    );
 }

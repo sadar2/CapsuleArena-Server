@@ -38,6 +38,10 @@ FROM node:24-bookworm-slim AS build
 
 WORKDIR /app
 
+# Dependencias del sistema necesarias para Prisma
+RUN apt-get update -y \
+    && apt-get install -y --no-install-recommends openssl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 
 # ------------------------------------------------------------
 # DEPENDENCIAS

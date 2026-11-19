@@ -1,0 +1,83 @@
+# ============================================================
+# CAPSULEARENA SERVER - COMANDOS DOCKER
+# Ejecutar desde: ~/CapsuleArena-Server
+# ============================================================
+
+
+# 1. ARRANCAR DOCKER
+# Arranca los contenedores ya creados.
+docker compose up -d
+
+
+# 2. ARRANCAR Y RECONSTRUIR LAS IMÁGENES
+# Útil si has cambiado código, Dockerfile, dependencias, etc.
+docker compose up -d --build
+
+
+# 3. VER EL ESTADO
+docker compose ps
+
+
+# 4. VER TAMBIÉN CONTENEDORES QUE HAN TERMINADO
+# Por ejemplo, "migrate" y "certs" normalmente terminan.
+docker compose ps -a
+
+
+# 5. VER LOGS DE TODOS LOS SERVICIOS
+docker compose logs
+
+
+# 6. VER LOGS EN TIEMPO REAL
+docker compose logs -f
+
+
+# 7. VER LOGS DE UN SERVICIO CONCRETO
+docker compose logs api
+docker compose logs migrate
+docker compose logs postgres
+docker compose logs nginx
+docker compose logs certs
+
+
+# 8. PARAR LOS CONTENEDORES SIN ELIMINARLOS
+docker compose stop
+
+
+# 9. VOLVER A ARRANCARLOS DESPUÉS DE "stop"
+docker compose start
+
+
+# 10. PARAR Y ELIMINAR CONTENEDORES Y RED
+# CONSERVA el volumen de PostgreSQL y sus datos.
+docker compose down
+
+
+# 11. RECREAR TODO DE FORMA LIMPIA
+# Conservando los datos de PostgreSQL.
+docker compose down
+docker compose up -d --build
+
+
+# 12. RECONSTRUIR COMPLETAMENTE SIN USAR CACHÉ
+# Útil si Docker está reutilizando capas antiguas.
+docker compose down
+docker compose build --no-cache
+docker compose up -d
+
+
+# 13. COMPROBAR LOS VOLÚMENES
+docker volume ls | grep capsulearena
+
+
+# 14. COMPROBAR LA RED DE DOCKER
+docker network inspect capsulearena-server8_default
+
+
+# 15. COMPROBAR POSTGRESQL DESDE SU CONTENEDOR
+docker compose exec postgres pg_isready
+
+
+# 16. REINICIAR UN SERVICIO CONCRETO
+docker compose restart api
+docker compose restart nginx
+docker compose restart postgres

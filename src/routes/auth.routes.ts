@@ -56,16 +56,6 @@ authRouter.post(
     loginController
 );
 
-authRouter.post(
-    "/auth/forgot-password",
-    forgotPasswordController
-);
-
-authRouter.post(
-    "/auth/reset-password",
-    resetPasswordController
-);
-
 // ------------------------------------------------------------
 // ME
 // ------------------------------------------------------------
@@ -119,4 +109,14 @@ authRouter.post(
     "/auth/logout",
     requireAuth,
     logoutController
+);
+
+authRouter.post(
+    "/auth/forgot-password",
+    forgotPasswordController
+);
+
+authRouter.post(
+    "/auth/reset-password",
+    resetPasswordController
 );

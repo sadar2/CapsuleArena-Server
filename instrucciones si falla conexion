@@ -1,0 +1,29 @@
+CAMBIO DE IP PÚBLICA
+────────────────────────────────────
+1. Unity → Backend Config → Host
+2. CapsuleArena-Server/compose.yaml
+   → cambiar IP pública en subjectAltName
+3. Borrar:
+   nginx/certs/server.crt
+   nginx/certs/server.key
+4. docker compose up certs
+5. Comprobar SAN
+6. docker compose restart nginx
+7. Copiar server.crt a Windows
+8. Instalar en "Raíz de confianza"
+9. curl.exe https://NUEVA_IP:8443/health
+10. Reiniciar Unity
+
+
+CAMBIO DE IP PRIVADA DE LA VM
+────────────────────────────────────
+Además de lo anterior:
+
+1. compose.yaml:
+   CERT_IP → nueva IP privada
+2. subjectAltName:
+   → nueva IP privada
+3. Router:
+   TCP 8443 → NUEVA_IP_PRIVADA:8443
+4. Si Unity trabaja en LAN:
+   Backend Config Host → nueva IP privada
