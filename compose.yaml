@@ -101,15 +101,11 @@ services:
       DATABASE_URL: >-
         postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
 
-    # Dev (Unity useTls=false): HTTP/WS directo.
-    #
-    # http://<vm-ip>:3000
-    # ws://<vm-ip>:3000/ws
-    #
-    # Prod TFG (Unity useTls=true): pasar por Nginx en 443.
+    # API HTTP/WS interna restringida a localhost de la VM (SEG-03).
+    # El acceso externo se realiza exclusivamente vía Nginx TLS (HTTPS/WSS en :8443).
     #
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
 
     depends_on:
       migrate:
